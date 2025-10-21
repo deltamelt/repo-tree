@@ -143,13 +143,13 @@ fn clone_over_a_directory_fails() {
 }
 
 #[test]
-fn clone_invalid_url_fails() {
+fn clone_of_something_else_than_a_url_searches_the_forge_in_a_terminal() {
     let env = Env::new();
 
     let assert = env.rt().args(["clone", "not a url"]).assert().code(1);
 
     assert!(
-        stderr(&assert).contains("Error parsing not a url"),
+        stderr(&assert).contains("Searching the forge needs a terminal"),
         "{}",
         stderr(&assert)
     );

@@ -227,3 +227,104 @@ fn rejected_token_is_explained() {
     assert!(stdout(&assert).contains("All repositories are where they belong"));
     server.received();
 }
+
+/// Answer of the repository search, finding `owner/repo` cloned from
+/// `url`.
+fn search_answer(url: &str) -> String {
+    format!(
+        r#"{{"total_count": 1, "items": [{{"full_name": "owner/repo",
+            "archived": true, "description": "A repository",
+            "ssh_url": "{url}", "clone_url": "https://{HOST}/owner/repo"}}]}}"#
+    )
+}
+
+#[test]
+fn clone_searches_the_forge_for_its_argument() {
+    let env = Env::new();
+    configure_token(&env);
+    let url = env.bare_remote("owner/repo");
+    let answer = search_answer(&url);
+    let server = FakeServer::start(&[&answer]);
+
+    let mut tty = env.rt_tty(
+        &["clone", "--vcs", "git", "repo user:owner"],
+        &[("RT_GITHUB_API_URL", &server.url)],
+    );
+    let screen = tty.wait_for("1 repository");
+    assert!(
+        screen.contains("> owner/repo [archived]  A repository"),
+        "{screen}"
+    );
+    tty.send("\r");
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    // The search found it archived.
+    let clone = env.root.join("archive/example/owner/repo");
+    assert!(screen.contains(&clone.display().to_string()), "{screen}");
+    assert_eq!(
+        env.git(&clone, &["remote", "get-url", "origin"]).trim(),
+        url
+    );
+    // The search answer is enough to clone, without asking for the
+    // repository.
+    let requests = server.received();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].path,
+        "/search/repositories?q=repo+user%3Aowner&per_page=50"
+    );
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer secret-api-token")
+    );
+}
+
+#[test]
+fn clone_searches_the_forge_on_enter_only() {
+    let env = Env::new();
+    configure_token(&env);
+    let server = FakeServer::start(&[
+        r#"[{"full_name": "me/mine", "description": null}]"#,
+        &search_answer("unused"),
+    ]);
+
+    let mut tty = env.rt_tty(&["clone"], &[("RT_GITHUB_API_URL", &server.url)]);
+    tty.wait_for("Type the query, then Enter to search");
+    // Without query, Enter lists the repositories of the user.
+    tty.send("\r");
+    tty.wait_for("me/mine");
+    tty.send("rep");
+    tty.wait_for("rep");
+    // Typing alone searches nothing.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        tty.screen().contains("Your repositories"),
+        "{}",
+        tty.screen()
+    );
+    tty.send("o\r");
+    tty.wait_for("owner/repo");
+    tty.send("\x1b");
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 1, "{screen}");
+    assert!(screen.contains("Nothing selected"), "{screen}");
+    let requests = server.received();
+    assert_eq!(requests[0].path, "/user/repos?sort=updated&per_page=100");
+    assert_eq!(requests[1].path, "/search/repositories?q=repo&per_page=50");
+}
+
+#[test]
+fn clone_refuses_hosts_it_cannot_search() {
+    let env = Env::new();
+    configure_token(&env);
+
+    let assert = env
+        .rt()
+        .args(["clone", "--host", "gitlab.com", "repo"])
+        .assert()
+        .failure();
+
+    assert!(stderr(&assert).contains("cannot search the forge of gitlab.com"));
+}

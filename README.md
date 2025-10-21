@@ -432,6 +432,28 @@ using `rt clone`.
 vcs = '' # 'jujutsu', 'git' or 'jujutsu-git' (default)
 ```
 
+### Searching the forge to clone
+
+Without the URL of a repository, `rt clone` searches the forge for the
+repository to clone. Type the query and press Enter to search: the search runs
+until its results are listed, Esc stops it. An empty query lists your
+repositories. The argument, if any, is searched at once:
+
+```sh
+rt clone                           # Type the query to search
+rt clone 'repo-tree user:Paluche'  # GitHub search syntax
+rt clone --host github.com tree
+```
+
+Select the repository to clone among the results with the arrows, and press
+Enter to clone it. Typing edits the query again, Esc leaves without cloning.
+
+The search starts on the forge given with `--host`, Tab switches to the next
+host whose forge `rt` can search. Only GitHub forges can be searched for now,
+with the API token of the identity of the host (see
+[Configuring identities](#configuring-identities)). The repository is cloned
+over HTTPS when the identity has a Git token for the host, over SSH otherwise.
+
 ### Configuring `rt todo` command
 
 Configuring repositories to be ignored by the `rt todo` command.

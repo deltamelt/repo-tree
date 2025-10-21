@@ -138,6 +138,18 @@ impl RepoId {
         })
     }
 
+    /// Get an identifier designating the host itself rather than one of its
+    /// repositories, to find the identity to use for the whole host.
+    pub fn host_only(host: &str) -> RepoId {
+        Self {
+            remote: Some(Remote {
+                url: format!("https://{host}"),
+                host_url: host.to_string(),
+            }),
+            name: String::new(),
+        }
+    }
+
     /// Get the identifier of the repository once renamed `name` on the same
     /// host: the path of the remote URL is replaced, the rest of the URL is
     /// kept as it is.
@@ -601,6 +613,13 @@ mod tests {
                 ssh_url: None,
                 description: None,
             })
+        }
+
+        async fn search(
+            &self,
+            _query: &str,
+        ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
+            Ok(Vec::new())
         }
     }
 

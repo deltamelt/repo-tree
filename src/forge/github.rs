@@ -58,6 +58,13 @@ fn split_name(name: &str) -> Result<(&str, &str), Box<dyn Error>> {
     }
 }
 
+/// Answer of the repository search.
+#[derive(Deserialize)]
+struct SearchAnswer {
+    /// Repositories found.
+    items: Vec<ForgeRepository>,
+}
+
 /// Error message GitHub gives with a failed request.
 #[derive(Deserialize)]
 struct ApiError {
@@ -129,8 +136,13 @@ impl GitHubApi {
         })
     }
 
-    /// Send a GET request to the API endpoint `path`, and parse the answer.
-    async fn get<T>(&self, path: &str) -> Result<T, Box<dyn Error>>
+    /// Send a GET request to the API endpoint `path` with the `query`
+    /// parameters, and parse the answer.
+    async fn get<T>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, Box<dyn Error>>
     where
         T: for<'de> Deserialize<'de>,
     {
@@ -138,6 +150,7 @@ impl GitHubApi {
         let mut request = self
             .client
             .get(&url)
+            .query(query)
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION);
         if let Some(token) = &self.token {
@@ -178,7 +191,26 @@ impl ForgeApi for GitHubApi {
     ) -> Result<ForgeRepository, Box<dyn Error>> {
         let (owner, repo) = split_name(name)?;
 
-        self.get(&format!("repos/{owner}/{repo}")).await
+        self.get(&format!("repos/{owner}/{repo}"), &[]).await
+    }
+
+    async fn search(
+        &self,
+        query: &str,
+    ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
+        if query.trim().is_empty() {
+            return self
+                .get("user/repos", &[("sort", "updated"), ("per_page", "100")])
+                .await;
+        }
+
+        Ok(self
+            .get::<SearchAnswer>(
+                "search/repositories",
+                &[("q", query), ("per_page", "50")],
+            )
+            .await?
+            .items)
     }
 }
 
