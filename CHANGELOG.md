@@ -131,6 +131,11 @@ None
 - **forge**: `rt clean` and `rt insert` follow the repositories renamed or
   transferred on GitHub: the remote URL is updated to the new name, and the
   repository moved to the location of that name.
+- **clone**: Without the URL of a repository, `rt clone` searches the forge in
+  a search view: Enter searches the query typed, showing the progress of the
+  search until its results, among which the repository to clone is selected.
+  The argument is searched at once, `--host` selects the forge to start with,
+  Tab switches forge. Only GitHub can be searched for now.
 
 ### Fixed bugs
 

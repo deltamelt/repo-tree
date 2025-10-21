@@ -8,15 +8,19 @@
 //! network while git and jj keep the remote URL as is.
 #![expect(dead_code)]
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Read;
 use std::io::Write;
 use std::net::TcpListener;
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -153,29 +157,58 @@ impl Env {
         self.cache_home.join("repo-tree/repo-tree.toml")
     }
 
-    /// Apply the isolated environment variables to `cmd`.
-    fn apply_env(&self, cmd: &mut Command) {
+    /// Isolated environment variables, the only ones `rt`, `git` and `jj`
+    /// see.
+    fn env_vars(&self) -> Vec<(&'static str, OsString)> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![self.bin.clone()];
         paths.extend(std::env::split_paths(&path));
-        cmd.env_clear()
-            .env(
+
+        vec![
+            (
                 "PATH",
                 std::env::join_paths(paths).expect("invalid PATH entry"),
-            )
-            .env("HOME", &self.home)
-            .env("XDG_CONFIG_HOME", &self.config_home)
-            .env("XDG_CACHE_HOME", &self.cache_home)
-            .env("XDG_STATE_HOME", &self.state_home)
-            .env("GIT_CONFIG_GLOBAL", &self.git_config)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_SSH_COMMAND", self.bin.join("fake-ssh"))
-            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
-            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
-            .env("JJ_CONFIG", &self.jj_config)
-            .env("JJ_TIMESTAMP", "2026-01-01T00:00:00Z")
-            .env("LANG", "C")
-            .env("TERM", "dumb");
+            ),
+            ("HOME", self.home.clone().into()),
+            ("XDG_CONFIG_HOME", self.config_home.clone().into()),
+            ("XDG_CACHE_HOME", self.cache_home.clone().into()),
+            ("XDG_STATE_HOME", self.state_home.clone().into()),
+            ("GIT_CONFIG_GLOBAL", self.git_config.clone().into()),
+            ("GIT_CONFIG_NOSYSTEM", "1".into()),
+            ("GIT_SSH_COMMAND", self.bin.join("fake-ssh").into()),
+            ("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z".into()),
+            ("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z".into()),
+            ("JJ_CONFIG", self.jj_config.clone().into()),
+            ("JJ_TIMESTAMP", "2026-01-01T00:00:00Z".into()),
+            ("LANG", "C".into()),
+            ("TERM", "dumb".into()),
+        ]
+    }
+
+    /// Apply the isolated environment variables to `cmd`.
+    fn apply_env(&self, cmd: &mut Command) {
+        cmd.env_clear().envs(self.env_vars());
+    }
+
+    /// Run `rt` with `args` in the environment, from the root of the tree,
+    /// without colors, in a terminal driven by the test. `env` adds
+    /// variables to the environment.
+    pub fn rt_tty(&self, args: &[&str], env: &[(&str, &str)]) -> Tty {
+        let mut cmd = portable_pty::CommandBuilder::new(
+            assert_cmd::cargo::cargo_bin!("rt"),
+        );
+        cmd.env_clear();
+        for (name, value) in self.env_vars() {
+            cmd.env(name, value);
+        }
+        for (name, value) in env {
+            cmd.env(name, value);
+        }
+        cmd.cwd(&self.root);
+        cmd.args(["--color", "never"]);
+        cmd.args(args);
+
+        Tty::spawn(cmd)
     }
 
     /// Command running `rt` in the environment, from the root of the tree,
@@ -539,5 +572,132 @@ impl FakeServer {
             .into_iter()
             .map(|request| format!("{} {}", request.path, request.body))
             .collect()
+    }
+}
+
+/// Lines of the terminal driven by the tests.
+const TTY_ROWS: NonZeroU16 =
+    NonZeroU16::new(30).expect("the terminal has lines");
+
+/// Columns of the terminal driven by the tests.
+const TTY_COLUMNS: NonZeroU16 =
+    NonZeroU16::new(120).expect("the terminal has columns");
+
+/// A program running in a terminal driven by the test: keys are sent to it,
+/// and its screen is read as the user would see it.
+pub struct Tty {
+    /// Terminal side of the test, kept open while the program runs.
+    _master: Box<dyn portable_pty::MasterPty + Send>,
+    /// Input of the program.
+    input: Box<dyn Write + Send>,
+    /// Screen of the terminal, updated from the output of the program.
+    screen: Arc<Mutex<vt100::Parser>>,
+    /// The program.
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+}
+
+impl Tty {
+    /// Run `cmd` in a new terminal.
+    fn spawn(cmd: portable_pty::CommandBuilder) -> Self {
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize {
+                rows: TTY_ROWS.get(),
+                cols: TTY_COLUMNS.get(),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("cannot open a terminal");
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .expect("cannot run the program in the terminal");
+        // The program holds the only other end: its exit ends the output.
+        drop(pair.slave);
+
+        let screen =
+            Arc::new(Mutex::new(vt100::Parser::new(TTY_ROWS, TTY_COLUMNS, 0)));
+        let mut output = pair
+            .master
+            .try_clone_reader()
+            .expect("cannot read the terminal");
+        let parser = Arc::clone(&screen);
+        std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            // The terminal fails to read once the program exited.
+            while let Ok(length) = output.read(&mut buffer) {
+                if length == 0 {
+                    break;
+                }
+                parser
+                    .lock()
+                    .expect("the screen is not poisoned")
+                    .process(&buffer[..length]);
+            }
+        });
+        let input = pair.master.take_writer().expect("cannot write keys");
+
+        Self {
+            _master: pair.master,
+            input,
+            screen,
+            child,
+        }
+    }
+
+    /// Text on the screen.
+    pub fn screen(&self) -> String {
+        self.screen
+            .lock()
+            .expect("the screen is not poisoned")
+            .screen()
+            .contents()
+    }
+
+    /// Wait for `text` to be on the screen, and get the screen.
+    pub fn wait_for(&self, text: &str) -> String {
+        let start = std::time::Instant::now();
+
+        loop {
+            let screen = self.screen();
+            if screen.contains(text) {
+                return screen;
+            }
+            assert!(
+                start.elapsed() < TIMEOUT,
+                "\"{text}\" never shown on the screen:\n{screen}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Type `keys`, given as the bytes the terminal sends.
+    pub fn send(&mut self, keys: &str) {
+        self.input
+            .write_all(keys.as_bytes())
+            .and_then(|()| self.input.flush())
+            .expect("cannot send the keys");
+    }
+
+    /// Wait for the program to exit, and get its exit code and its last
+    /// screen.
+    pub fn wait(mut self) -> (u32, String) {
+        let start = std::time::Instant::now();
+
+        let status = loop {
+            if let Some(status) =
+                self.child.try_wait().expect("cannot wait for the program")
+            {
+                break status;
+            }
+            if start.elapsed() > TIMEOUT {
+                let _ = self.child.kill();
+                panic!("the program never exited:\n{}", self.screen());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Let the last output reach the screen.
+        std::thread::sleep(Duration::from_millis(100));
+
+        (status.exit_code(), self.screen())
     }
 }

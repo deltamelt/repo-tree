@@ -55,6 +55,14 @@ pub trait ForgeApi {
         &self,
         name: &str,
     ) -> Result<ForgeRepository, Box<dyn Error>>;
+
+    /// Search the repositories matching `query`, in the syntax of the
+    /// forge. An empty query lists the repositories the authenticated user
+    /// can access.
+    async fn search(
+        &self,
+        query: &str,
+    ) -> Result<Vec<ForgeRepository>, Box<dyn Error>>;
 }
 
 impl Forge {
@@ -198,6 +206,33 @@ impl Forges {
             .get(&key)
             .expect("the API client was just inserted")
             .as_ref())
+    }
+
+    /// Search the repositories of the forge of `host` matching `query`, with
+    /// the API token the identities use for the host itself. The answers are
+    /// kept, so that getting one of them asks the forge no more.
+    pub async fn search(
+        &mut self,
+        ui: &Ui<'_>,
+        config: &Config,
+        host: &str,
+        query: &str,
+    ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
+        let repositories = self
+            .api(ui, config, &RepoId::host_only(host))
+            .await?
+            .search(query)
+            .await
+            .map_err(|err| format!("Unable to search {host}: {err}"))?;
+
+        for repository in &repositories {
+            self.repositories.insert(
+                (host.to_string(), repository.full_name.clone()),
+                repository.clone(),
+            );
+        }
+
+        Ok(repositories)
     }
 
     /// Get the repository as the forge of its host describes it. Asked to
