@@ -8,6 +8,7 @@ use clap::Args;
 use pollster::FutureExt;
 
 use crate::config::Config;
+use crate::forge::Forges;
 use crate::repo_id::ExpectedTreeStrategy;
 use crate::repo_tree::LoadMode;
 use crate::repo_tree::RepoTree;
@@ -34,10 +35,11 @@ pub struct CleanArgs {
 fn repository_moves(
     ui: &mut Ui<'_>,
     config: &Config,
+    forges: &mut Forges,
     repository: &Repository,
 ) -> Vec<(PathBuf, PathBuf)> {
     let tree_space = match repository
-        .expected_tree(ui, config, ExpectedTreeStrategy::Exact)
+        .expected_tree(ui, config, forges, ExpectedTreeStrategy::Exact)
         .block_on()
     {
         Ok(Some(tree_space)) => tree_space,
@@ -86,12 +88,13 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     };
     let repo_tree =
         RepoTree::load_silent_with_empty_dirs(ui, config, true, mode).0;
+    let mut forges = Forges::default();
     // The workspaces of a repository are moved together, so that the links
     // between them are updated at once.
     let repos_to_move: Vec<(&Repository, Vec<(PathBuf, PathBuf)>)> = repo_tree
         .repo_iter()
         .filter_map(|repository| {
-            let moves = repository_moves(ui, config, repository);
+            let moves = repository_moves(ui, config, &mut forges, repository);
             (!moves.is_empty()).then_some((repository, moves))
         })
         .collect();

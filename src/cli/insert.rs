@@ -6,6 +6,7 @@ use clap_complete::ArgValueCompleter;
 use clap_complete::PathCompleter;
 
 use crate::config::Config;
+use crate::forge::Forges;
 use crate::repo_tree::RepoTree;
 use crate::repository::Repository;
 use crate::repository::remove_empty_parents;
@@ -56,7 +57,13 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: InsertArgs) -> i32 {
     let workspace = repository.get_latest_workspace();
 
     let expected_root = match repository
-        .expected_root(ui, config, workspace, args.force_tree.into())
+        .expected_root(
+            ui,
+            config,
+            &mut Forges::default(),
+            workspace,
+            args.force_tree.into(),
+        )
         .await
     {
         Ok(Some(value)) => value,

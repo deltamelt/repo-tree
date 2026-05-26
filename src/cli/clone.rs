@@ -4,6 +4,7 @@ use std::error::Error;
 use clap::Args;
 
 use crate::config::Config;
+use crate::forge::Forges;
 use crate::repo_id::RepoId;
 use crate::repo_tree::RepoTree;
 use crate::repository::Workspace;
@@ -35,7 +36,13 @@ async fn do_clone(
     vcs: &VersionControlSystem,
 ) -> Result<(), Box<dyn Error>> {
     let location = repo_id
-        .expected_tree(ui, config, None, force_tree.into())
+        .expected_tree(
+            ui,
+            config,
+            &mut Forges::default(),
+            None,
+            force_tree.into(),
+        )
         .await?
         .workspace_location(config, repo_id, None)?;
 
