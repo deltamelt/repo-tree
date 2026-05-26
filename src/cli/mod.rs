@@ -27,6 +27,7 @@ mod repo;
 mod resolve;
 mod resolve_url;
 mod rm;
+mod test;
 mod todo;
 mod tree;
 mod workspace;
@@ -90,6 +91,7 @@ enum Action {
     Tree(tree::TreeArgs),
     Clean(clean::CleanArgs),
     Fetch(fetch::FetchArgs),
+    Test(test::TestArgs),
     Todo(todo::TodoArgs),
     Repo(repo::RepoArgs),
     Workspace(workspace::WorkspaceArgs),
@@ -241,5 +243,7 @@ mod tests {
             help.contains(&format!("{literal}clean{literal:#}")),
             "{help}"
         );
+        Action::Credential(args) => credential::run(&ui, &config, &args),
+        Action::Test(args) => test::run(&config, args).await,
     }
 }
