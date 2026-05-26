@@ -124,6 +124,10 @@ None
   `rt workspace add` and `rt workspace rm` create and remove them, and
   refreshing the repositories cache prunes the worktrees whose directory was
   deleted.
+- **forge**: `rt clean`, `rt insert` and `rt clone` ask the GitHub API
+  whether a repository is archived, to put it in the `archive` tree-space,
+  authenticated with the API token of the identity of the repository. Without
+  API token, only public repositories can be asked about.
 
 ### Fixed bugs
 

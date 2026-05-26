@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use common::Env;
-use common::OAuthServer;
+use common::FakeServer;
 use common::stderr;
 use common::stdout;
 
@@ -32,11 +32,7 @@ tokens.'github.com' = { git = 'login', api = 'login' }
 ";
 
 /// Run `rt identity login` with `args` against the fake server.
-fn login(
-    env: &Env,
-    server: &OAuthServer,
-    args: &[&str],
-) -> assert_cmd::Command {
+fn login(env: &Env, server: &FakeServer, args: &[&str]) -> assert_cmd::Command {
     let mut cmd = env.rt();
     cmd.env("RT_OAUTH_URL", &server.url)
         .args(["identity", "login"])
@@ -48,7 +44,7 @@ fn login(
 fn login_stores_the_token_for_the_identities() {
     let env = Env::new();
     env.write_config(IDENTITIES);
-    let server = OAuthServer::start(&[DEVICE_CODE, PENDING, TOKEN]);
+    let server = FakeServer::start(&[DEVICE_CODE, PENDING, TOKEN]);
 
     let assert = login(&env, &server, &["login"]).assert().success();
 
@@ -102,7 +98,7 @@ fn login_stores_the_token_for_the_identities() {
 #[test]
 fn login_hints_at_the_identity_configuration() {
     let env = Env::new();
-    let server = OAuthServer::start(&[DEVICE_CODE, TOKEN]);
+    let server = FakeServer::start(&[DEVICE_CODE, TOKEN]);
 
     let assert = login(&env, &server, &["new"]).assert().success();
 
@@ -124,7 +120,7 @@ fn login_uses_the_configured_oauth_app() {
          'GitHub'\noauth_client_id = 'enterprise-app'\n",
         env.root.display()
     ));
-    let server = OAuthServer::start(&[DEVICE_CODE, TOKEN]);
+    let server = FakeServer::start(&[DEVICE_CODE, TOKEN]);
 
     login(&env, &server, &["enterprise", "--host", "example.test"])
         .assert()
@@ -139,7 +135,7 @@ fn login_uses_the_configured_oauth_app() {
 #[test]
 fn login_refuses_hosts_which_are_not_github() {
     let env = Env::new();
-    let server = OAuthServer::start(&[]);
+    let server = FakeServer::start(&[]);
 
     let assert = login(&env, &server, &["lab", "--host", "gitlab.com"])
         .assert()
@@ -159,7 +155,7 @@ fn login_refuses_the_names_of_the_secrets_file() {
     common::write(&secrets, "[taken]\ntoken = 'token'\n");
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o600))
         .expect("cannot set the permissions of the secrets");
-    let server = OAuthServer::start(&[]);
+    let server = FakeServer::start(&[]);
 
     let assert = login(&env, &server, &["taken"]).assert().code(1);
 
@@ -174,7 +170,7 @@ fn login_refuses_the_names_of_the_secrets_file() {
 #[test]
 fn login_reports_a_disabled_device_flow() {
     let env = Env::new();
-    let server = OAuthServer::start(&[r#"{"error": "device_flow_disabled"}"#]);
+    let server = FakeServer::start(&[r#"{"error": "device_flow_disabled"}"#]);
 
     let assert = login(&env, &server, &["login"]).assert().code(1);
 
@@ -206,7 +202,7 @@ fn store_token(env: &Env, expires_at: &str, refresh_expires_at: &str) {
 
 /// Run `rt credential get` for a github.com repository against the fake
 /// server.
-fn credential_get(env: &Env, server: &OAuthServer) -> assert_cmd::Command {
+fn credential_get(env: &Env, server: &FakeServer) -> assert_cmd::Command {
     let mut cmd = env.rt();
     cmd.env("RT_OAUTH_URL", &server.url)
         .args(["credential", "get"])
@@ -221,7 +217,7 @@ fn valid_token_is_used_as_it_is() {
     let env = Env::new();
     env.write_config(IDENTITIES);
     store_token(&env, "2100-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
-    let server = OAuthServer::start(&[]);
+    let server = FakeServer::start(&[]);
 
     let assert = credential_get(&env, &server).assert().success();
 
@@ -236,7 +232,7 @@ fn expired_token_is_renewed_when_used() {
     let env = Env::new();
     env.write_config(IDENTITIES);
     store_token(&env, "2026-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
-    let server = OAuthServer::start(&[TOKEN]);
+    let server = FakeServer::start(&[TOKEN]);
 
     let assert = credential_get(&env, &server).assert().success();
 
@@ -261,7 +257,7 @@ fn gh_gets_the_renewed_token() {
     env.write_config(IDENTITIES);
     env.fake_bin("gh", "printf 'GH_TOKEN=%s\\n' \"$GH_TOKEN\"");
     store_token(&env, "2026-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
-    let server = OAuthServer::start(&[TOKEN]);
+    let server = FakeServer::start(&[TOKEN]);
 
     let assert = env
         .rt()
@@ -278,7 +274,7 @@ fn expired_refresh_token_asks_to_log_in_again() {
     let env = Env::new();
     env.write_config(IDENTITIES);
     store_token(&env, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
-    let server = OAuthServer::start(&[]);
+    let server = FakeServer::start(&[]);
 
     let assert = credential_get(&env, &server).assert().code(1);
 
@@ -297,7 +293,7 @@ fn revoked_refresh_token_asks_to_log_in_again() {
     let env = Env::new();
     env.write_config(IDENTITIES);
     store_token(&env, "2026-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
-    let server = OAuthServer::start(&[r#"{"error": "bad_refresh_token"}"#]);
+    let server = FakeServer::start(&[r#"{"error": "bad_refresh_token"}"#]);
 
     let assert = credential_get(&env, &server).assert().code(1);
 
@@ -349,7 +345,7 @@ fn github_apps_get_their_own_permissions() {
         env.root.display(),
         IDENTITIES.replace("'login'", "'app'")
     ));
-    let server = OAuthServer::start(&[DEVICE_CODE, TOKEN]);
+    let server = FakeServer::start(&[DEVICE_CODE, TOKEN]);
 
     login(&env, &server, &["app"]).assert().success();
 

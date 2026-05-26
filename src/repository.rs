@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::config::ResolvedIdentity;
 use crate::error::NoRepositoryError;
+use crate::forge::Forges;
 use crate::repo_id::ExpectedTreeStrategy;
 use crate::repo_id::RepoId;
 use crate::tree_space::TreeSpace;
@@ -225,7 +226,13 @@ impl Repository {
         let workspace = repository.get_latest_workspace();
 
         if let Some(expected_root) = repository
-            .expected_root(ui, config, workspace, strategy)
+            .expected_root(
+                ui,
+                config,
+                &mut Forges::default(),
+                workspace,
+                strategy,
+            )
             .await?
         {
             let root = workspace.path();
@@ -354,6 +361,7 @@ impl Repository {
         &self,
         ui: &mut Ui<'_>,
         config: &Config,
+        forges: &mut Forges,
         strategy: ExpectedTreeStrategy,
     ) -> Result<Option<TreeSpace>, Box<dyn Error>> {
         if self.is_submodule {
@@ -365,6 +373,7 @@ impl Repository {
                 .expected_tree(
                     ui,
                     config,
+                    forges,
                     Some(self.get_main_workspace().path()),
                     strategy,
                 )
@@ -379,12 +388,13 @@ impl Repository {
         &self,
         ui: &mut Ui<'_>,
         config: &Config,
+        forges: &mut Forges,
         workspace: &Workspace,
         strategy: ExpectedTreeStrategy,
     ) -> Result<Option<PathBuf>, Box<dyn Error>> {
         assert!(self.has_workspace(workspace));
 
-        self.expected_tree(ui, config, strategy)
+        self.expected_tree(ui, config, forges, strategy)
             .await?
             .map(|tree_space| {
                 tree_space.workspace_location(
@@ -718,6 +728,7 @@ mod tests {
                 .expected_root(
                     &mut ui,
                     &config,
+                    &mut Forges::default(),
                     workspace,
                     ExpectedTreeStrategy::ForceDev,
                 )
@@ -738,6 +749,7 @@ mod tests {
                 .expected_root(
                     &mut ui,
                     &config,
+                    &mut Forges::default(),
                     &repository.workspaces[1],
                     ExpectedTreeStrategy::ForceArchive,
                 )

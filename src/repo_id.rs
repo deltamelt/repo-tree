@@ -14,7 +14,7 @@ use crate::config::RemoteHost;
 use crate::error::ParseUrlError;
 use crate::error::UnimplementedForgeApi;
 use crate::error::UnknownRemoteHostError;
-use crate::forge::ForgeApi;
+use crate::forge::Forges;
 use crate::tree_space::TreeSpace;
 use crate::ui::Ui;
 
@@ -205,33 +205,15 @@ impl RepoId {
             .map_or(Some("unknown"), |c| c.map(|c| c.category.name.as_str()))
     }
 
-    /// In which tree the repository should be, based on its ID.
+    /// In which tree the repository should be, based on its ID, asking its
+    /// forge through `forges` if needed.
     pub async fn expected_tree(
         &self,
         ui: &mut Ui<'_>,
         config: &Config,
+        forges: &mut Forges,
         repo_path: Option<&Path>,
         strategy: ExpectedTreeStrategy,
-    ) -> Result<TreeSpace, Box<dyn Error>> {
-        self.expected_tree_with_forge(
-            ui,
-            config,
-            repo_path,
-            strategy,
-            self.forge_api(config),
-        )
-        .await
-    }
-
-    /// In which tree the repository should be, based on its ID, using
-    /// `forge_api` to interact with the forge hosting the repository.
-    async fn expected_tree_with_forge(
-        &self,
-        ui: &mut Ui<'_>,
-        config: &Config,
-        repo_path: Option<&Path>,
-        strategy: ExpectedTreeStrategy,
-        forge_api: Result<Option<Box<dyn ForgeApi>>, Box<dyn Error>>,
     ) -> Result<TreeSpace, Box<dyn Error>> {
         fn dev_or_archive(
             config: &Config,
@@ -256,24 +238,26 @@ impl RepoId {
             return Ok(TreeSpace::Local);
         }
 
-        match forge_api {
-            Ok(Some(forge_api)) => {
-                Ok(
-                    // This is case where you might opt for the lazy approach.
-                    if matches!(strategy, ExpectedTreeStrategy::Lazy)
-                        && let Some(repo_path) = repo_path
-                        && let Some(tree_space) =
-                            TreeSpace::from_path(config, repo_path)
-                    {
-                        tree_space
-                    } else if forge_api.is_archived(self).await? {
-                        TreeSpace::Archive
-                    } else {
-                        TreeSpace::Dev
-                    },
-                )
+        match forges.has_api(config, self) {
+            // The lazy approach trusts the current location rather than
+            // asking the forge.
+            Ok(true) if matches!(strategy, ExpectedTreeStrategy::Lazy) => {
+                Ok(repo_path
+                    .and_then(|repo_path| {
+                        TreeSpace::from_path(config, repo_path)
+                    })
+                    .unwrap_or_else(|| {
+                        dev_or_archive(config, strategy, repo_path)
+                    }))
             }
-            Ok(None) => Ok(dev_or_archive(config, strategy, repo_path)),
+            Ok(true) => {
+                Ok(if forges.repository(ui, config, self).await?.archived {
+                    TreeSpace::Archive
+                } else {
+                    TreeSpace::Dev
+                })
+            }
+            Ok(false) => Ok(dev_or_archive(config, strategy, repo_path)),
             Err(err) => {
                 if let Some(err) = err.downcast_ref::<UnimplementedForgeApi>() {
                     if matches!(strategy, ExpectedTreeStrategy::Exact) {
@@ -290,28 +274,6 @@ impl RepoId {
     /// Find out if a repository exists only locally (no remote configured).
     pub fn is_local(&self) -> bool {
         self.remote.is_none()
-    }
-
-    /// Get the struct to use to interact with the forge where the remote
-    /// repository is hosted.
-    pub fn forge_api(
-        &self,
-        config: &Config,
-    ) -> Result<Option<Box<dyn ForgeApi>>, Box<dyn Error>> {
-        if let Some(remote) = &self.remote {
-            if let Some(remote_host) = config.get_remote_host(&remote.host_url)
-            {
-                if let Some(forge) = &remote_host.info.forge {
-                    Ok(Some(forge.api()?))
-                } else {
-                    Ok(None)
-                }
-            } else {
-                Err(Box::new(UnknownRemoteHostError(remote.host_url.clone())))
-            }
-        } else {
-            Ok(None)
-        }
     }
 
     /// Obtain a struct implementing the display for the `RepoId`.
@@ -355,6 +317,8 @@ mod tests {
     use pollster::FutureExt;
 
     use super::*;
+    use crate::forge::ForgeApi;
+    use crate::forge::ForgeRepository;
 
     /// Parse `url` into its host and name.
     fn parse(url: &str) -> Result<(String, String), ParseUrlError> {
@@ -531,6 +495,7 @@ mod tests {
             id.expected_tree(
                 &mut ui,
                 &config,
+                &mut Forges::default(),
                 None,
                 ExpectedTreeStrategy::Lazy
             )
@@ -543,14 +508,16 @@ mod tests {
     fn expected_tree_exact_without_forge_api_hints_and_uses_dev() {
         let config = Config::test_default();
         let mut ui = Ui::new(&config);
-        let id = RepoId::from_remote_url("https://github.com/foo/bar")
+        let id = RepoId::from_remote_url("https://gitlab.com/foo/bar")
             .expect("valid URL");
+        let mut forges = Forges::default();
 
         for _ in 0..2 {
             let tree = id
                 .expected_tree(
                     &mut ui,
                     &config,
+                    &mut forges,
                     None,
                     ExpectedTreeStrategy::Exact,
                 )
@@ -563,32 +530,34 @@ mod tests {
 
     /// Fake forge API.
     struct FakeForge {
-        /// Whether the repositories are archived on the forge.
-        archived: bool,
+        /// Whether the repositories are archived on the forge, `None` for
+        /// the forge to fail.
+        archived: Option<bool>,
     }
 
     #[async_trait::async_trait(?Send)]
     impl ForgeApi for FakeForge {
-        async fn is_archived(
+        async fn repository(
             &self,
-            _repo_id: &RepoId,
-        ) -> Result<bool, Box<dyn Error>> {
-            Ok(self.archived)
-        }
-
-        async fn get_name(
-            &self,
-            repo_id: &RepoId,
-        ) -> Result<String, Box<dyn Error>> {
-            Ok(repo_id.name.clone())
+            name: &str,
+        ) -> Result<ForgeRepository, Box<dyn Error>> {
+            Ok(ForgeRepository {
+                full_name: name.to_string(),
+                archived: self.archived.ok_or("forge unreachable")?,
+                clone_url: None,
+                ssh_url: None,
+                description: None,
+            })
         }
     }
 
-    /// Forge API answering for the repository to be archived or not, or no
-    /// forge API (`None`).
-    fn forge(archived: Option<bool>) -> Option<Box<dyn ForgeApi>> {
-        archived.map(|archived| -> Box<dyn ForgeApi> {
-            Box::new(FakeForge { archived })
+    /// Access to forges answering for the repositories to be archived or
+    /// not, or no forge API (`None`).
+    fn forges(archived: Option<bool>) -> Forges {
+        archived.map_or_else(Forges::default, |archived| {
+            Forges::with_api(Box::new(FakeForge {
+                archived: Some(archived),
+            }))
         })
     }
 
@@ -607,12 +576,12 @@ mod tests {
         let repo_path =
             tree.map(|tree| config.root.join(tree).join("test/foo/bar"));
 
-        id.expected_tree_with_forge(
+        id.expected_tree(
             &mut ui,
             &config,
+            &mut forges(archived),
             repo_path.as_deref(),
             strategy,
-            Ok(forge(archived)),
         )
         .block_on()
         .expect("the expected tree can be determined")
@@ -657,10 +626,10 @@ mod tests {
             (None, Exact, true, Archive),
             (Some("dev"), ForceDev, true, Archive),
             (Some("archive"), ForceArchive, false, Dev),
-            // Lazy trusts the current location when there is one.
+            // Lazy trusts the current location and never asks the forge.
             (Some("dev"), Lazy, true, Dev),
             (Some("archive"), Lazy, false, Archive),
-            (None, Lazy, true, Archive),
+            (None, Lazy, true, Dev),
         ] {
             assert_eq!(
                 expected_tree(tree, strategy, Some(archived)),
@@ -685,12 +654,12 @@ mod tests {
             ExpectedTreeStrategy::Exact,
         ] {
             let tree = id
-                .expected_tree_with_forge(
+                .expected_tree(
                     &mut ui,
                     &config,
+                    &mut forges(Some(true)),
                     Some(&repo_path),
                     strategy,
-                    Ok(forge(Some(true))),
                 )
                 .block_on()
                 .expect("local repository");
@@ -707,18 +676,16 @@ mod tests {
             .expect("URL is a correct one");
 
         let result = id
-            .expected_tree_with_forge(
+            .expected_tree(
                 &mut ui,
                 &config,
+                &mut Forges::with_api(Box::new(FakeForge { archived: None })),
                 None,
                 ExpectedTreeStrategy::Exact,
-                Err("forge unreachable".into()),
             )
             .block_on();
 
-        assert_eq!(
-            result.expect_err("forge error").to_string(),
-            "forge unreachable"
-        );
+        let err = result.expect_err("forge error").to_string();
+        assert!(err.ends_with(": forge unreachable"), "{err}");
     }
 }
