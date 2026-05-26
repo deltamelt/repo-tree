@@ -420,71 +420,106 @@ fn accept(listener: &TcpListener) -> std::net::TcpStream {
     }
 }
 
-/// Fake OAuth server, answering the requests in order with JSON bodies.
-pub struct OAuthServer {
-    /// Base URL of the server, for `RT_OAUTH_URL`.
-    pub url: String,
-    /// Thread answering the requests, giving each request as its path and
-    /// body.
-    thread: JoinHandle<Vec<String>>,
+/// A request received by the [`FakeServer`].
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// Method of the request.
+    pub method: String,
+    /// Path of the request, with its query.
+    pub path: String,
+    /// Body of the request.
+    pub body: String,
+    /// Value of the `Authorization` header, if any.
+    pub authorization: Option<String>,
 }
 
-impl OAuthServer {
+/// Read a request from `stream`.
+fn read_request(stream: &std::net::TcpStream) -> Request {
+    let mut reader = BufReader::new(stream);
+    let mut request_line = String::new();
+    reader
+        .read_line(&mut request_line)
+        .expect("cannot read the request");
+    let mut length = 0;
+    let mut authorization = None;
+    loop {
+        let mut header = String::new();
+        reader
+            .read_line(&mut header)
+            .expect("cannot read the headers");
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().expect("length");
+            } else if name.eq_ignore_ascii_case("authorization") {
+                authorization = Some(value.trim().to_string());
+            }
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).expect("cannot read body");
+
+    let mut parts = request_line.split(' ');
+    Request {
+        method: parts.next().expect("request with a method").to_string(),
+        path: parts.next().expect("request with a path").to_string(),
+        body: String::from_utf8_lossy(&body).into_owned(),
+        authorization,
+    }
+}
+
+/// Fake HTTP server, answering the requests in order with JSON bodies, for
+/// the OAuth endpoints (`RT_OAUTH_URL`) and the forge API
+/// (`RT_GITHUB_API_URL`).
+pub struct FakeServer {
+    /// Base URL of the server.
+    pub url: String,
+    /// Thread answering the requests, giving back the requests.
+    thread: JoinHandle<Vec<Request>>,
+}
+
+impl FakeServer {
     /// Start a server giving the `answers` to the requests, one per
-    /// connection.
+    /// connection, with the status 200.
     pub fn start(answers: &[&str]) -> Self {
+        let answers: Vec<(u16, &str)> =
+            answers.iter().map(|answer| (200, *answer)).collect();
+        Self::start_with_status(&answers)
+    }
+
+    /// Start a server giving the `answers`, as status and body, to the
+    /// requests, one per connection.
+    pub fn start_with_status(answers: &[(u16, &str)]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("cannot listen");
         let url = format!(
             "http://{}",
             listener.local_addr().expect("cannot get the address")
         );
-        let answers: Vec<String> =
-            answers.iter().map(ToString::to_string).collect();
+        let answers: Vec<(u16, String)> = answers
+            .iter()
+            .map(|(status, body)| (*status, (*body).to_string()))
+            .collect();
 
         let thread = std::thread::spawn(move || {
             answers
                 .iter()
-                .map(|answer| {
+                .map(|(status, answer)| {
                     let stream = accept(&listener);
-                    let mut reader = BufReader::new(&stream);
-                    let mut request_line = String::new();
-                    reader
-                        .read_line(&mut request_line)
-                        .expect("cannot read the request");
-                    let mut length = 0;
-                    loop {
-                        let mut header = String::new();
-                        reader
-                            .read_line(&mut header)
-                            .expect("cannot read the headers");
-                        let header = header.trim_end();
-                        if header.is_empty() {
-                            break;
-                        }
-                        if let Some((name, value)) = header.split_once(':')
-                            && name.eq_ignore_ascii_case("content-length")
-                        {
-                            length = value.trim().parse().expect("length");
-                        }
-                    }
-                    let mut body = vec![0; length];
-                    reader.read_exact(&mut body).expect("cannot read body");
+                    let request = read_request(&stream);
 
                     write!(
                         &stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: \
+                        "HTTP/1.1 {status} Fake\r\nContent-Type: \
                          application/json\r\nContent-Length: \
                          {}\r\nConnection: close\r\n\r\n{answer}",
                         answer.len()
                     )
                     .expect("cannot answer");
 
-                    let path = request_line
-                        .split(' ')
-                        .nth(1)
-                        .expect("request with a path")
-                        .to_string();
-                    format!("{path} {}", String::from_utf8_lossy(&body))
+                    request
                 })
                 .collect()
         });
@@ -493,7 +528,16 @@ impl OAuthServer {
     }
 
     /// Wait for all the answers to be given, and get the requests.
-    pub fn requests(self) -> Vec<String> {
+    pub fn received(self) -> Vec<Request> {
         self.thread.join().expect("the server failed")
+    }
+
+    /// Wait for all the answers to be given, and get the requests as their
+    /// path and body.
+    pub fn requests(self) -> Vec<String> {
+        self.received()
+            .into_iter()
+            .map(|request| format!("{} {}", request.path, request.body))
+            .collect()
     }
 }
