@@ -381,9 +381,40 @@ impl Repository {
         ))
     }
 
+    /// Get the identifier of the repository as its forge names it, when it
+    /// differs from the one of its remote URL: the repository was renamed
+    /// or transferred on the forge. The forge is only asked with the
+    /// [`ExpectedTreeStrategy::Exact`] strategy.
+    pub async fn renamed_id(
+        &self,
+        ui: &Ui<'_>,
+        config: &Config,
+        forges: &mut Forges,
+        strategy: ExpectedTreeStrategy,
+    ) -> Result<Option<RepoId>, Box<dyn Error>> {
+        if self.is_submodule
+            || !matches!(strategy, ExpectedTreeStrategy::Exact)
+            // Forges rt cannot ask are reported by `RepoId::expected_tree()`.
+            || !forges.has_api(config, &self.id).unwrap_or(false)
+        {
+            return Ok(None);
+        }
+
+        let full_name =
+            &forges.repository(ui, config, &self.id).await?.full_name;
+
+        Ok(if full_name == &self.id.name {
+            None
+        } else {
+            Some(self.id.renamed(full_name)?)
+        })
+    }
+
     /// Get the expected path to the root of the workspace within the repo
     /// tree. If the repository is a submodule then, it has to be at its place
-    /// within its main repository and therefore we return None.
+    /// within its main repository and therefore we return None. With the
+    /// [`ExpectedTreeStrategy::Exact`] strategy, the location follows the
+    /// name of the repository on its forge.
     pub async fn expected_root(
         &self,
         ui: &mut Ui<'_>,
@@ -393,17 +424,50 @@ impl Repository {
         strategy: ExpectedTreeStrategy,
     ) -> Result<Option<PathBuf>, Box<dyn Error>> {
         assert!(self.has_workspace(workspace));
+        if self.is_submodule {
+            return Ok(None);
+        }
+
+        let renamed = self.renamed_id(ui, config, forges, strategy).await?;
+        let id = renamed.as_ref().unwrap_or(&self.id);
 
         self.expected_tree(ui, config, forges, strategy)
             .await?
             .map(|tree_space| {
-                tree_space.workspace_location(
-                    config,
-                    &self.id,
-                    workspace.name(),
-                )
+                tree_space.workspace_location(config, id, workspace.name())
             })
             .transpose()
+    }
+
+    /// Point the remote of the repository to the URL of `renamed`, the
+    /// identifier of the repository on its forge.
+    pub fn follow_rename(
+        &self,
+        workspace: &Workspace,
+        renamed: &RepoId,
+    ) -> Result<(), Box<dyn Error>> {
+        let (Some(current), Some(new)) = (&self.id.remote, &renamed.remote)
+        else {
+            return Err(format!(
+                "{} has no remote to rename",
+                workspace.path().display()
+            )
+            .into());
+        };
+        let vcs = self.get_vcs_repo(workspace);
+        let remote = vcs
+            .get_remotes()?
+            .into_iter()
+            .find(|remote| remote.url == current.url)
+            .ok_or_else(|| {
+                format!(
+                    "No remote of {} has the URL {}",
+                    workspace.path().display(),
+                    current.url
+                )
+            })?;
+
+        vcs.set_remote_url(&remote.name, &new.url)
     }
 
     /// Get the git submodules present in the repository.

@@ -138,6 +138,28 @@ impl RepoId {
         })
     }
 
+    /// Get the identifier of the repository once renamed `name` on the same
+    /// host: the path of the remote URL is replaced, the rest of the URL is
+    /// kept as it is.
+    pub fn renamed(&self, name: &str) -> Result<RepoId, ParseUrlError> {
+        let url = &self
+            .remote
+            .as_ref()
+            .ok_or_else(|| ParseUrlError(self.name.clone()))?
+            .url;
+        let path = capture_url(url)?
+            .name("path")
+            .ok_or_else(|| ParseUrlError(url.clone()))?;
+        // The path may start with slashes which are not part of the name.
+        let start = path.end() - self.name.len();
+
+        Self::from_remote_url(&format!(
+            "{}{name}{}",
+            &url[..start],
+            &url[path.end()..]
+        ))
+    }
+
     /// Parse the provided repository remote URL into a host (as Remote struct)
     /// and the local path the repository should be located at in the repo
     /// tree based according to the URL.
@@ -361,6 +383,37 @@ mod tests {
                 (host.to_string(), name.to_string()),
                 "{url}"
             );
+        }
+    }
+
+    #[test]
+    fn renamed_keeps_the_form_of_the_url() {
+        for (url, renamed) in [
+            (
+                "https://github.com/owner/repo.git",
+                "https://github.com/new/name.git",
+            ),
+            (
+                "https://github.com/owner/repo/",
+                "https://github.com/new/name/",
+            ),
+            (
+                "git@github.com:owner/repo.git",
+                "git@github.com:new/name.git",
+            ),
+            (
+                "ssh://git@host:2222/owner/repo.git",
+                "ssh://git@host:2222/new/name.git",
+            ),
+            ("user@host:/owner/repo.git", "user@host:/new/name.git"),
+        ] {
+            let id = RepoId::from_remote_url(url)
+                .expect("valid URL")
+                .renamed("new/name")
+                .expect("renamed URL is valid");
+
+            assert_eq!(id.name, "new/name", "{url}");
+            assert_eq!(id.remote.expect("remote").url, renamed, "{url}");
         }
     }
 

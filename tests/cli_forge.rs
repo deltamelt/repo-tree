@@ -51,6 +51,93 @@ fn clean(env: &Env, server: &FakeServer) -> assert_cmd::assert::Assert {
         .success()
 }
 
+/// Answer of the API for the repository `owner/repo` renamed
+/// `new-owner/new-repo`.
+const RENAMED: &str =
+    r#"{"full_name": "new-owner/new-repo", "archived": false}"#;
+
+/// Check that `rt clean` follows the rename of the repository at
+/// `owner/repo` on the forge, and return the new location of the repository.
+fn clean_follows_rename(env: &Env) -> std::path::PathBuf {
+    configure_token(env);
+    let server = FakeServer::start(&[RENAMED]);
+
+    let assert = env
+        .rt()
+        .env("RT_GITHUB_API_URL", &server.url)
+        .arg("clean")
+        .assert()
+        .success();
+
+    let out = stdout(&assert);
+    assert!(
+        out.contains(&format!(
+            "- owner/repo: renamed new-owner/new-repo on its forge, remote {} \
+             => {}",
+            Env::remote_url("owner/repo"),
+            Env::remote_url("new-owner/new-repo")
+        )),
+        "{out}\n{}",
+        stderr(&assert)
+    );
+    // The forge is asked once, the new name comes from the same answer.
+    assert_eq!(server.received().len(), 1);
+    let moved = env.dev_workspace("new-owner/new-repo");
+    assert!(moved.is_dir(), "{out}");
+    assert!(!env.dev_path("owner").exists(), "{out}");
+    moved
+}
+
+#[test]
+fn renamed_git_repository_follows_the_forge() {
+    let env = Env::new();
+    env.git_repo(
+        &env.dev_workspace("owner/repo"),
+        Some(&Env::remote_url("owner/repo")),
+    );
+
+    let moved = clean_follows_rename(&env);
+
+    assert_eq!(
+        env.git(&moved, &["remote", "get-url", "origin"]).trim(),
+        Env::remote_url("new-owner/new-repo")
+    );
+}
+
+#[test]
+fn renamed_jj_repository_follows_the_forge() {
+    let env = Env::new();
+    env.jj_repo(
+        &env.dev_workspace("owner/repo"),
+        Some(&Env::remote_url("owner/repo")),
+    );
+
+    let moved = clean_follows_rename(&env);
+
+    assert_eq!(
+        env.jj(&moved, &["git", "remote", "list"]).trim(),
+        format!("origin {}", Env::remote_url("new-owner/new-repo"))
+    );
+}
+
+#[test]
+fn dry_run_does_not_follow_the_rename() {
+    let env = Env::new();
+    configure_token(&env);
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let server = FakeServer::start(&[RENAMED]);
+
+    let assert = clean(&env, &server);
+
+    assert!(stdout(&assert).contains("renamed new-owner/new-repo"));
+    assert_eq!(
+        env.git(&repo, &["remote", "get-url", "origin"]).trim(),
+        Env::remote_url("owner/repo")
+    );
+    server.received();
+}
+
 #[test]
 fn archived_repository_moves_to_the_archive() {
     let env = Env::new();

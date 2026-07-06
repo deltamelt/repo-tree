@@ -127,6 +127,14 @@ impl VcsRepository for GitVcs<'_> {
             .collect())
     }
 
+    fn set_remote_url(
+        &self,
+        name: &str,
+        url: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        Ok(self.get_repository()?.remote_set_url(name, url)?)
+    }
+
     fn clone(
         &self,
         remote_url: &str,
