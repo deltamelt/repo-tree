@@ -128,6 +128,9 @@ None
   whether a repository is archived, to put it in the `archive` tree-space,
   authenticated with the API token of the identity of the repository. Without
   API token, only public repositories can be asked about.
+- **forge**: `rt clean` and `rt insert` follow the repositories renamed or
+  transferred on GitHub: the remote URL is updated to the new name, and the
+  repository moved to the location of that name.
 
 ### Fixed bugs
 

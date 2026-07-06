@@ -260,6 +260,13 @@ pub trait VcsRepository {
     /// Get the configured remotes of the repository.
     fn get_remotes(&self) -> Result<Vec<VcsRemote>, Box<dyn Error>>;
 
+    /// Change the URL of the remote `name`.
+    fn set_remote_url(
+        &self,
+        name: &str,
+        url: &str,
+    ) -> Result<(), Box<dyn Error>>;
+
     /// Clone a repository, then set the identity in its configuration.
     fn clone(
         &self,

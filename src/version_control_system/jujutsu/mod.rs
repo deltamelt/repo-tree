@@ -110,6 +110,20 @@ impl VcsRepository for JujutsuVcs<'_> {
         git::get_remotes(self.workspace.path())
     }
 
+    fn set_remote_url(
+        &self,
+        name: &str,
+        url: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        command::JujutsuCommand::repo(self.workspace.path())?
+            .arg("git")
+            .arg("remote")
+            .arg("set-url")
+            .arg(name)
+            .arg(url)
+            .status()
+    }
+
     fn clone(
         &self,
         remote_url: &str,

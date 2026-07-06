@@ -1,4 +1,5 @@
 //! Insert a repository existing outside the repo tree, within it.
+use std::error::Error;
 use std::fs::canonicalize;
 
 use clap::Args;
@@ -7,6 +8,7 @@ use clap_complete::PathCompleter;
 
 use crate::config::Config;
 use crate::forge::Forges;
+use crate::repo_id::ExpectedTreeStrategy;
 use crate::repo_tree::RepoTree;
 use crate::repository::Repository;
 use crate::repository::remove_empty_parents;
@@ -37,6 +39,28 @@ fn refresh_cache(ui: &Ui<'_>, config: &Config, refresh_cache: bool) {
     }
 }
 
+/// Point the remote of the repository to the name its forge gives it, if
+/// it was renamed there.
+async fn follow_rename(
+    ui: &Ui<'_>,
+    config: &Config,
+    forges: &mut Forges,
+    repository: &Repository,
+    strategy: ExpectedTreeStrategy,
+) -> Result<(), Box<dyn Error>> {
+    if let Some(renamed) =
+        repository.renamed_id(ui, config, forges, strategy).await?
+    {
+        repository
+            .follow_rename(repository.get_latest_workspace(), &renamed)?;
+        if let Some(remote) = renamed.remote {
+            println!("Remote renamed to {}", remote.url);
+        }
+    }
+
+    Ok(())
+}
+
 /// Execute the `rt insert` command.
 pub async fn run(ui: &mut Ui<'_>, config: &Config, args: InsertArgs) -> i32 {
     let path = match canonicalize(&args.path) {
@@ -55,15 +79,11 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: InsertArgs) -> i32 {
     };
 
     let workspace = repository.get_latest_workspace();
+    let mut forges = Forges::default();
+    let strategy: ExpectedTreeStrategy = args.force_tree.into();
 
     let expected_root = match repository
-        .expected_root(
-            ui,
-            config,
-            &mut Forges::default(),
-            workspace,
-            args.force_tree.into(),
-        )
+        .expected_root(ui, config, &mut forges, workspace, strategy)
         .await
     {
         Ok(Some(value)) => value,
@@ -79,6 +99,13 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: InsertArgs) -> i32 {
             return 1;
         }
     };
+
+    if let Err(err) =
+        follow_rename(ui, config, &mut forges, &repository, strategy).await
+    {
+        ui.error(err);
+        return 1;
+    }
 
     let root = workspace.path();
     if root == &expected_root {

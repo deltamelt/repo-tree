@@ -226,6 +226,13 @@ impl Forges {
                         repo_id.display(config)
                     )
                 })?;
+            // A renamed repository is then asked for under its new name.
+            if repository.full_name != repo_id.name {
+                self.repositories.insert(
+                    (key.0.clone(), repository.full_name.clone()),
+                    repository.clone(),
+                );
+            }
             self.repositories.insert(key.clone(), repository);
         }
 
