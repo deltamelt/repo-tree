@@ -33,6 +33,8 @@ pub use identity::SigningBackend;
 #[cfg(test)]
 pub use identity::SigningKey;
 pub use identity::SigningMode;
+#[cfg(test)]
+pub use identity::Tokens;
 pub use prompt::GitSummarizeStatusConfig;
 pub use prompt::GitSummarizeSubmoduleStatusConfig;
 pub use prompt::JujutsuBookmarkConfig;
