@@ -531,7 +531,8 @@ token = 'github_pat_...'
 ```
 
 `rt credential` is a Git credential helper giving Git these tokens. To have Git
-use it, add to your global Git configuration, for each host with a Git token:
+use it, run `rt identity setup-git` (`--dry-run` to only print what it does).
+For each host with a Git token, it writes in your global Git configuration:
 
 ```gitconfig
 [credential "https://github.com"]
@@ -547,8 +548,9 @@ to Jujutsu, which runs Git to fetch and push. `rt` must be in the `PATH` of the
 programs running Git.
 
 Gists are cloned from `gist.github.com`, with the `github.com` tokens of the
-identity of GitHub itself, as gist paths do not tell their owner. Add the same
-section for `https://gist.github.com` to use them.
+identity of GitHub itself, as gist paths do not tell their owner.
+`rt identity setup-git` writes the same section for `https://gist.github.com`
+when `github.com` has a Git token.
 
 ## Completion and utils
 

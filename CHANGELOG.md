@@ -85,6 +85,9 @@ None
   `secrets.toml` file. `rt credential` is a Git credential helper giving Git
   the token of the identity of the repository, `github.com` tokens included
   for the gists of `gist.github.com`.
+- **identity**: `rt identity setup-git` configures Git to use `rt credential`
+  for the hosts with Git tokens, and for `gist.github.com` along with
+  `github.com`.
 
 ### Fixed bugs
 
