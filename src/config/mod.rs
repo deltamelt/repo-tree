@@ -27,6 +27,12 @@ pub use command::GitStatusCommandConfig;
 pub use config::Config;
 pub use host::RemoteHost;
 pub use identity::ResolvedIdentity;
+pub use identity::SignOn;
+pub use identity::Signing;
+pub use identity::SigningBackend;
+#[cfg(test)]
+pub use identity::SigningKey;
+pub use identity::SigningMode;
 pub use prompt::GitSummarizeStatusConfig;
 pub use prompt::GitSummarizeSubmoduleStatusConfig;
 pub use prompt::JujutsuBookmarkConfig;

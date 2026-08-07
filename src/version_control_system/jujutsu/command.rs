@@ -93,7 +93,6 @@ impl JujutsuCommand {
     }
 
     /// Get the output of the command.
-    #[expect(dead_code)]
     pub fn output(&mut self) -> Result<String, Box<dyn Error>> {
         // XXX rework this when String::trim_suffix() is stable.
         Ok(self.output_lines()?.join("\n"))
