@@ -88,6 +88,8 @@ None
 - **identity**: `rt identity setup-git` configures Git to use `rt credential`
   for the hosts with Git tokens, and for `gist.github.com` along with
   `github.com`.
+- **gh**: `rt gh` runs the GitHub CLI with the API token of the identity of the
+  repository it works on.
 
 ### Fixed bugs
 
