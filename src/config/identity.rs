@@ -81,7 +81,7 @@ impl Display for Scope {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SigningBackend {
-    /// `gpg`, with OpenPGP keys.
+    /// `gpg`, with `OpenPGP` keys.
     Gpg,
     /// SSH keys.
     Ssh,
