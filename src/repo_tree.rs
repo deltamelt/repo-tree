@@ -209,7 +209,7 @@ fn forget_missing_workspaces(
 /// Set the identity of the repository in its configuration, telling the
 /// user what changed.
 fn apply_identity(ui: &Ui<'_>, config: &Config, repository: &mut Repository) {
-    match repository.apply_identity(config) {
+    match repository.apply_identity(config, false) {
         Ok(changes) => {
             if !changes.is_empty() {
                 if let Err(err) = repository.update_tracked_files() {

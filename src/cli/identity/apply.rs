@@ -26,16 +26,29 @@ pub struct ApplyArgs {
     /// Apply the identities to all the repositories of the repo tree.
     #[arg(short, long)]
     all: bool,
+    /// Show what would be done, do not perform any change.
+    #[arg(short, long)]
+    dry_run: bool,
 }
 
 /// Apply the identity to one repository and print the changes made. Return
 /// whether it succeeded.
-fn apply(ui: &Ui<'_>, config: &Config, repository: &Repository) -> bool {
-    match repository.apply_identity(config) {
+fn apply(
+    ui: &Ui<'_>,
+    config: &Config,
+    repository: &Repository,
+    dry_run: bool,
+) -> bool {
+    match repository.apply_identity(config, dry_run) {
         Ok(changes) => {
+            if dry_run {
+                ui.warning("Dry-run mode, no change has been applied");
+            }
+
             if !changes.is_empty() {
                 println!("{}", repository.id.display(config));
             }
+
             for change in changes {
                 println!("  {change}");
             }
@@ -64,7 +77,7 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: ApplyArgs) -> i32 {
         let mut ret = 0;
 
         for repository in repo_tree.repo_iter() {
-            if !apply(ui, config, repository) {
+            if !apply(ui, config, repository, args.dry_run) {
                 ret = 1;
             }
         }
@@ -80,7 +93,9 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: ApplyArgs) -> i32 {
     )
     .await
     {
-        Ok(repository) => i32::from(!apply(ui, config, &repository)),
+        Ok(repository) => {
+            i32::from(!apply(ui, config, &repository, args.dry_run))
+        }
         Err(err) => {
             ui.error(err);
             1

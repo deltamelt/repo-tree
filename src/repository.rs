@@ -453,6 +453,7 @@ impl Repository {
     pub fn apply_identity(
         &self,
         config: &Config,
+        dry_run: bool,
     ) -> Result<Vec<ConfigChange>, Box<dyn Error>> {
         let Some(IdentityStatus { changes, .. }) =
             self.identity_changes(config)?
@@ -463,7 +464,7 @@ impl Repository {
             return Ok(Vec::new());
         };
 
-        if !changes.is_empty() {
+        if !dry_run && !changes.is_empty() {
             self.get_vcs_repo(workspace).apply_config(&changes)?;
         }
 
