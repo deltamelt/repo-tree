@@ -151,6 +151,34 @@ fn apply_sets_the_identity_of_a_git_repository() {
 }
 
 #[test]
+fn apply_dry_run_only_prints_the_changes() {
+    let (env, repo) = env_with_repo("company/project");
+
+    let assert = env
+        .rt()
+        .current_dir(&repo)
+        .args(["identity", "apply", "--dry-run"])
+        .assert()
+        .success();
+
+    assert_eq!(
+        stdout(&assert),
+        "example company/project ssh://example.test/company/project.git\n  \
+         git user.name: unset -> \"Default Name\"\n  git user.email: unset -> \
+         \"work@company.test\"\n  git commit.gpgsign: unset -> false\n"
+    );
+    assert!(stderr(&assert).contains("Dry run"), "{}", stderr(&assert));
+
+    let assert = env
+        .rt()
+        .current_dir(&repo)
+        .args(["identity", "show"])
+        .assert()
+        .success();
+    assert!(stdout(&assert).contains("differs"), "{}", stdout(&assert));
+}
+
+#[test]
 fn apply_sets_the_identity_of_a_jujutsu_repository() {
     let env = Env::new();
     env.write_config(IDENTITIES);
@@ -193,6 +221,33 @@ fn apply_all_sets_the_identity_of_every_repository() {
         env.git(&personal, &["config", "--local", "user.email"]),
         "default@example.test\n"
     );
+}
+
+#[test]
+fn apply_all_dry_run_changes_no_repository() {
+    let (env, work) = env_with_repo("company/project");
+
+    // There is no cache yet: loading the repo tree searches the
+    // repositories, which must not set their identity either.
+    let assert = env
+        .rt()
+        .args(["identity", "apply", "--all", "--dry-run"])
+        .assert()
+        .success();
+
+    assert!(
+        stdout(&assert)
+            .contains("git user.email: unset -> \"work@company.test\""),
+        "{}",
+        stdout(&assert)
+    );
+    let assert = env
+        .rt()
+        .current_dir(&work)
+        .args(["identity", "show"])
+        .assert()
+        .success();
+    assert!(stdout(&assert).contains("differs"), "{}", stdout(&assert));
 }
 
 #[test]

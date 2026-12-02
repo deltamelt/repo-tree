@@ -26,12 +26,29 @@ pub struct ApplyArgs {
     /// Apply the identities to all the repositories of the repo tree.
     #[arg(short, long)]
     all: bool,
+    /// Only print the changes the repositories need, without writing them.
+    #[arg(short, long)]
+    dry_run: bool,
 }
 
-/// Apply the identity to one repository and print the changes made. Return
-/// whether it succeeded.
-fn apply(ui: &Ui<'_>, config: &Config, repository: &Repository) -> bool {
-    match repository.apply_identity(config) {
+/// Apply the identity to one repository and print the changes made, or only
+/// print the changes it needs when `dry_run` is set. Return whether it
+/// succeeded.
+fn apply(
+    ui: &Ui<'_>,
+    config: &Config,
+    repository: &Repository,
+    dry_run: bool,
+) -> bool {
+    let result = if dry_run {
+        repository
+            .identity_changes(config)
+            .map(|status| status.map_or_default(|status| status.changes))
+    } else {
+        repository.apply_identity(config)
+    };
+
+    match result {
         Ok(changes) => {
             if !changes.is_empty() {
                 println!("{}", repository.id.display(config));
@@ -59,12 +76,24 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: ApplyArgs) -> i32 {
         return 1;
     }
 
+    if args.dry_run {
+        ui.warning(
+            "Dry run, the configuration of the repositories is unchanged",
+        );
+    }
+
     if args.all {
-        let repo_tree = RepoTree::load(ui, config, false);
+        // Loading the repo tree sets the identities when it refreshes the
+        // cache, which a dry run must not do.
+        let repo_tree = if args.dry_run {
+            RepoTree::load_read_only(ui, config)
+        } else {
+            RepoTree::load(ui, config, false)
+        };
         let mut ret = 0;
 
         for repository in repo_tree.repo_iter() {
-            if !apply(ui, config, repository) {
+            if !apply(ui, config, repository, args.dry_run) {
                 ret = 1;
             }
         }
@@ -80,7 +109,9 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: ApplyArgs) -> i32 {
     )
     .await
     {
-        Ok(repository) => i32::from(!apply(ui, config, &repository)),
+        Ok(repository) => {
+            i32::from(!apply(ui, config, &repository, args.dry_run))
+        }
         Err(err) => {
             ui.error(err);
             1
