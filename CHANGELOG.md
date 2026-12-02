@@ -124,7 +124,9 @@ None
   only workspace of a repository.
 - **workspace**: When refreshing the repositories cache, forget, with a
   warning, the Jujutsu workspaces which directory has been deleted, so that
-  `rt` and `jj` agree on the list of workspaces.
+  `rt` and `jj` agree on the list of workspaces. Nothing is forgotten while a
+  repository of the tree cannot be loaded, which is what a workspace moved by
+  hand looks like.
 - **completion**: The completion of the `todo` shell function completes the
   `rt todo` arguments instead of the `rt git status` ones.
 - **rm**, **workspace**: The help of `--force` tells that it skips the

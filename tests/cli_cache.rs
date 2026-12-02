@@ -177,3 +177,29 @@ fn forgetting_a_deleted_workspace_keeps_the_cache_valid() {
         stderr(&assert)
     );
 }
+
+#[test]
+fn workspace_moved_by_hand_is_not_forgotten() {
+    let env = Env::new();
+    let main = env.dev_path("owner/repo");
+    env.jj_repo(&main, Some(&Env::remote_url("owner/repo")));
+    let agent = env.jj_agent_workspace(&main, "owner/repo");
+    env.rt().arg("list").assert().success();
+
+    // Moved one level deeper: its relative link to the repository breaks.
+    let moved = env.root.join("agent/example/owner/nested/repo");
+    std::fs::create_dir_all(moved.parent().expect("has a parent"))
+        .expect("cannot create directory");
+    std::fs::rename(&agent, &moved).expect("cannot move workspace");
+    let assert = env.rt().arg("refresh-cache").assert();
+
+    let stderr = stderr(&assert);
+    assert!(stderr.contains("Unable to load the repository"), "{stderr}");
+    assert!(!stderr.contains("Forgot the workspace"), "{stderr}");
+    assert!(
+        stderr.contains("The missing workspaces are not forgotten"),
+        "{stderr}"
+    );
+    let workspaces = env.jj(&main, &["workspace", "list"]);
+    assert!(workspaces.contains("agent:"), "{workspaces}");
+}

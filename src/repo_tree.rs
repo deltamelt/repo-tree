@@ -29,13 +29,15 @@ use crate::ui_error;
 use crate::ui_hint;
 use crate::ui_warning;
 
-/// Search recursively repositories in a directory.
+/// Search recursively repositories in a directory. Set `unloadable` when a
+/// repository cannot be loaded.
 fn search_dir(
     ui: &Ui<'_>,
     config: &Config,
     tree_space_kind: &TreeSpaceKind,
     repositories: &mut Vec<Repository>,
     empty_dirs: &mut Vec<PathBuf>,
+    unloadable: &mut bool,
     dir: &Path,
 ) {
     if !dir.is_dir() {
@@ -84,16 +86,20 @@ fn search_dir(
                     tree_space_kind,
                     repositories,
                     empty_dirs,
+                    unloadable,
                     &root,
                 );
             }
             // A repository which cannot be loaded is not to be explored as a
             // directory of the tree.
-            Err(err) => ui_error!(
-                ui,
-                "Unable to load the repository {}: {err}",
-                root.display()
-            ),
+            Err(err) => {
+                *unloadable = true;
+                ui_error!(
+                    ui,
+                    "Unable to load the repository {}: {err}",
+                    root.display()
+                );
+            }
         }
     }
 
@@ -121,6 +127,7 @@ fn search(
 ) -> (Vec<Repository>, Vec<PathBuf>) {
     let mut repositories = Vec::new();
     let mut empty_dirs = Vec::new();
+    let mut unloadable = false;
 
     let entries = match config.root.read_dir() {
         Ok(entries) => entries,
@@ -148,6 +155,7 @@ fn search(
                 &tree_space.kind(),
                 &mut repositories,
                 &mut empty_dirs,
+                &mut unloadable,
                 &dir_path,
             );
         } else {
@@ -169,13 +177,25 @@ fn search(
             &tree_space.kind(),
             &mut repositories,
             &mut empty_dirs,
+            &mut unloadable,
             &dir_path,
         );
     }
 
     if mode == LoadMode::Update {
+        // A workspace moved without telling the version control system
+        // cannot be loaded anymore: it would be forgotten while it is still
+        // there.
+        if unloadable {
+            ui.hint(
+                "The missing workspaces are not forgotten while some \
+                 repositories cannot be loaded",
+            );
+        }
         for repository in &mut repositories {
-            forget_missing_workspaces(ui, config, repository);
+            if !unloadable {
+                forget_missing_workspaces(ui, config, repository);
+            }
             apply_identity(ui, config, repository);
         }
     }
