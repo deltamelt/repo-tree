@@ -11,6 +11,7 @@ use pollster::FutureExt;
 
 use crate::config::Config;
 use crate::repo_id::ExpectedTreeStrategy;
+use crate::repo_tree::LoadMode;
 use crate::repo_tree::RepoTree;
 use crate::repository::Repository;
 use crate::repository::Workspace;
@@ -92,10 +93,14 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     loop {
         // Force the cache to be refreshed at the same time as loading the empty
         // directories.
-        let empty_dirs =
-            RepoTree::load_silent_with_empty_dirs(ui, config, true)
-                .1
-                .unwrap_or_default();
+        let empty_dirs = RepoTree::load_silent_with_empty_dirs(
+            ui,
+            config,
+            true,
+            LoadMode::Update,
+        )
+        .1
+        .unwrap_or_default();
 
         if empty_dirs.is_empty() {
             if first {
