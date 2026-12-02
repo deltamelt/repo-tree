@@ -75,6 +75,20 @@ fn dry_run_changes_nothing_and_terminates() {
 }
 
 #[test]
+fn dry_run_forgets_no_workspace() {
+    let env = Env::new();
+    let main = env.dev_path("owner/repo");
+    env.jj_repo(&main, Some(&Env::remote_url("owner/repo")));
+    let agent = env.jj_agent_workspace(&main, "owner/repo");
+    std::fs::remove_dir_all(&agent).expect("cannot remove the workspace");
+
+    env.rt().args(["clean", "--dry-run"]).assert().success();
+
+    let workspaces = env.jj(&main, &["workspace", "list"]);
+    assert!(workspaces.contains("agent:"), "{workspaces}");
+}
+
+#[test]
 fn nested_empty_directories_are_removed() {
     let env = Env::new();
     env.git_repo(
