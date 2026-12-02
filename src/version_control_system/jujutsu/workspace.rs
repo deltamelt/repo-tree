@@ -2,11 +2,23 @@
 
 use std::error::Error;
 use std::fs::create_dir_all;
+use std::fs::read_to_string;
+use std::fs::write;
+use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
+use pathdiff::diff_paths;
+
+use super::super::Move;
 use super::super::VcsWorkspace;
+use super::super::rename_dirs;
 use super::command::JujutsuCommand;
+use super::get_jj_dir;
+use super::get_repo_dir;
+use super::workspace_store::StoreEntry;
+use super::workspace_store::read_store;
+use super::workspace_store::write_store;
 
 /// Name of the workspace Jujutsu creates with the repository.
 pub const DEFAULT_WORKSPACE: &str = "default";
@@ -100,6 +112,117 @@ pub fn forget_workspace(
         .arg("forget")
         .arg(name)
         .status()
+}
+
+/// Resolve the `.` and `..` components of a path without accessing the
+/// filesystem: the directories may have moved.
+fn normalize(path: &Path) -> PathBuf {
+    let mut ret = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::CurDir => (),
+            Component::ParentDir => {
+                ret.pop();
+            }
+            other => ret.push(other),
+        }
+    }
+
+    ret
+}
+
+/// Get the location of `path` after the moves.
+fn relocate(moves: &[Move], path: &Path) -> PathBuf {
+    moves
+        .iter()
+        .find_map(|m| m.relocate(path))
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Path of `path` relative to `base`.
+fn relative(path: &Path, base: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    diff_paths(path, base).ok_or_else(|| {
+        format!(
+            "Cannot express {} relative to {}",
+            path.display(),
+            base.display()
+        )
+        .into()
+    })
+}
+
+/// Move workspaces of the repository the workspace `workspace_path`
+/// belongs to, given as `(from, to)` paths.
+///
+/// A Jujutsu workspace finds the repository through the relative path in
+/// its `.jj/repo` file, and the repository records the path of each
+/// workspace in its workspace store, relative to the repository directory
+/// `.jj/repo`. Both are updated after the moves, for
+/// all the workspaces of the repository: moving the main workspace changes
+/// the paths relative to it too.
+pub fn move_workspaces(
+    workspace_path: &Path,
+    moves: &[(PathBuf, PathBuf)],
+) -> Result<(), Box<dyn Error>> {
+    let repo_dir = get_repo_dir(&get_jj_dir(workspace_path))?.canonicalize()?;
+    let main_root = repo_dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| {
+            format!("Unexpected Jujutsu repository {}", repo_dir.display())
+        })?
+        .to_path_buf();
+    let store_dir = repo_dir.join("workspace_store");
+    // Read before moving anything, to refuse a store which cannot be
+    // updated, and to resolve the paths from the former location.
+    let workspaces: Vec<(String, PathBuf)> = read_store(&store_dir)?
+        .into_iter()
+        .map(|entry| (entry.name, normalize(&repo_dir.join(entry.path))))
+        .collect();
+
+    let (done, result) = rename_dirs(moves);
+    if done.is_empty() {
+        return result;
+    }
+
+    let main_root = relocate(&done, &main_root);
+    let repo_dir = main_root.join(".jj").join("repo");
+    let store_dir = repo_dir.join("workspace_store");
+    let mut roots = Vec::new();
+
+    if !workspaces.is_empty() {
+        let mut entries = Vec::new();
+        for (name, path) in workspaces {
+            let path = relocate(&done, &path);
+            entries.push(StoreEntry {
+                name,
+                path: relative(&path, &repo_dir)?,
+            });
+            roots.push(path);
+        }
+        write_store(&store_dir, &entries)?;
+    }
+    roots.extend(done.into_iter().map(|m| m.to));
+
+    // The other workspaces point to the repository of the main one.
+    for root in roots {
+        let jj_dir = get_jj_dir(&root);
+        let link = jj_dir.join("repo");
+        if root == main_root || !link.is_file() {
+            continue;
+        }
+        let target = relative(&repo_dir, &jj_dir)?;
+        let target = target.to_str().ok_or_else(|| {
+            format!("The path {} is not valid UTF-8", target.display())
+        })?;
+        // Jujutsu reads the path as it is, without a final new line.
+        if read_to_string(&link)? != target {
+            write(&link, target)?;
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]

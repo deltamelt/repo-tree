@@ -8,6 +8,7 @@ mod repo_state;
 mod revset;
 mod tag;
 mod workspace;
+mod workspace_store;
 
 use std::error::Error;
 use std::fs::read_to_string;
@@ -219,6 +220,13 @@ impl VcsRepository for JujutsuVcs<'_> {
         }
 
         Ok(changes)
+    }
+
+    fn move_workspaces(
+        &self,
+        moves: &[(PathBuf, PathBuf)],
+    ) -> Result<(), Box<dyn Error>> {
+        workspace::move_workspaces(self.workspace.path(), moves)
     }
 
     fn apply_config(
