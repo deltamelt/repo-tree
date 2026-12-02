@@ -163,6 +163,9 @@ None
 - **clean**: `rt clean --dry-run` no longer changes the repositories: the
   refresh of the cache it does forgot the workspaces whose directory was
   deleted and set the identities.
+- **clean**: Moving a Jujutsu repository or one of its workspaces keeps them
+  linked together. The workspaces lost their repository, and the next refresh
+  of the cache forgot them as their recorded directory no longer existed.
 - **cache**: The cache is now located in `XDG_CACHE_HOME` when it is set, and
   is written atomically so that a concurrent `rt` never reads a partial cache.
   The first run no longer reports an error about the missing cache.
