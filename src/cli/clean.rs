@@ -32,7 +32,13 @@ pub struct CleanArgs {
 pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     // Do not use the cache, assure we have an up-to-date list of repositories
     // before doing any action that will modify the directories.
-    let repo_tree = RepoTree::load_silent(ui, config, true);
+    let mode = if args.dry_run {
+        LoadMode::ReadOnly
+    } else {
+        LoadMode::Update
+    };
+    let repo_tree =
+        RepoTree::load_silent_with_empty_dirs(ui, config, true, mode).0;
     let repos_to_move: Vec<(&Repository, &Workspace, PathBuf)> = repo_tree
         .workspace_iter()
         .filter_map(|(r, w)| {
@@ -93,14 +99,10 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     loop {
         // Force the cache to be refreshed at the same time as loading the empty
         // directories.
-        let empty_dirs = RepoTree::load_silent_with_empty_dirs(
-            ui,
-            config,
-            true,
-            LoadMode::Update,
-        )
-        .1
-        .unwrap_or_default();
+        let empty_dirs =
+            RepoTree::load_silent_with_empty_dirs(ui, config, true, mode)
+                .1
+                .unwrap_or_default();
 
         if empty_dirs.is_empty() {
             if first {

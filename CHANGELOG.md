@@ -160,6 +160,9 @@ None
   names the paths when a repository cannot be moved. Agent workspaces are no
   longer reported as misplaced, `rt clean` was trying to move them onto their
   main repository.
+- **clean**: `rt clean --dry-run` no longer changes the repositories: the
+  refresh of the cache it does forgot the workspaces whose directory was
+  deleted and set the identities.
 - **cache**: The cache is now located in `XDG_CACHE_HOME` when it is set, and
   is written atomically so that a concurrent `rt` never reads a partial cache.
   The first run no longer reports an error about the missing cache.
