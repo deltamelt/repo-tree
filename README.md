@@ -549,6 +549,11 @@ only `rt` answers. `useHttpPath` makes Git give the path of the repository to
 to Jujutsu, which runs Git to fetch and push. `rt` must be in the `PATH` of the
 programs running Git.
 
+When the host rejects a token, Git tells `rt credential`, which prints the
+token at fault. For a token of `rt identity login`, it also tells how to log in
+again, and where to ask an organization restricting the access of OAuth apps to
+approve `rt`.
+
 Gists are cloned from `gist.github.com`, with the `github.com` tokens of the
 identity of GitHub itself, as gist paths do not tell their owner.
 `rt identity setup-git` writes the same section for `https://gist.github.com`

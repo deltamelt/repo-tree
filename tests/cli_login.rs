@@ -307,3 +307,35 @@ fn revoked_refresh_token_asks_to_log_in_again() {
         stderr(&assert)
     );
 }
+
+#[test]
+fn rejected_login_token_asks_to_log_in_again() {
+    let env = Env::new();
+    env.write_config(IDENTITIES);
+    store_token(&env, "2100-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
+
+    let assert = env
+        .rt()
+        .args(["credential", "erase"])
+        .write_stdin(
+            "protocol=https\nhost=github.com\npath=org/repo.git\nusername=x\\
+             npassword=ghu_old\n\n",
+        )
+        .assert()
+        .success();
+
+    let err = stderr(&assert);
+    assert!(
+        err.contains(
+            "github.com rejected the token \"login\". Log in again with `rt \
+             identity login login`"
+        ),
+        "{err}"
+    );
+    assert!(
+        err.contains(
+            "https://github.com/settings/connections/applications/app"
+        ),
+        "{err}"
+    );
+}

@@ -11,12 +11,15 @@ use clap::ValueEnum;
 
 use crate::cli::get_cwd;
 use crate::config::Config;
+use crate::config::ResolvedIdentity;
+use crate::oauth::TokenStore;
 use crate::repo_id::Remote;
 use crate::repo_id::RepoId;
 use crate::repository::Repository;
 use crate::secrets::GitCredential;
 use crate::secrets::Secrets;
 use crate::ui::Ui;
+use crate::ui_hint;
 
 /// Host of the GitHub gists, which are reached with the `github.com` tokens.
 pub const GITHUB_GIST_HOST: &str = "gist.github.com";
@@ -31,7 +34,8 @@ enum Operation {
     Get,
     /// Store credentials which worked. rt does not store anything.
     Store,
-    /// Erase credentials which did not work. rt does not erase anything.
+    /// Erase credentials which did not work. rt tells why they may have
+    /// been rejected.
     Erase,
 }
 
@@ -148,30 +152,37 @@ fn write_credential<W: Write>(
     Ok(())
 }
 
-/// Answer a `get` request.
-async fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
+/// Read a request and find the identity it uses, with the host it is for.
+/// `None` when rt has no identity for it.
+fn identity(
+    ui: &Ui<'_>,
+    config: &Config,
+) -> Result<Option<(ResolvedIdentity, String)>, Box<dyn Error>> {
     let request = Request::read(std::io::stdin().lock())?;
 
     if request.protocol.as_deref() != Some("https") {
-        return Ok(());
+        return Ok(None);
     }
 
     let Some(repo_id) = request.repo_id(ui, config) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(identity) = config.identities.resolve(&repo_id) else {
+        return Ok(None);
+    };
+
+    Ok(repo_id.remote.map(|remote| (identity, remote.host_url)))
+}
+
+/// Answer a `get` request.
+async fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
+    let Some((identity, host)) = identity(ui, config)? else {
         return Ok(());
     };
-    let Some(remote) = &repo_id.remote else {
-        return Ok(());
-    };
-    let forge = config
-        .get_remote_host(&remote.host_url)
-        .and_then(|h| h.info.forge.as_ref());
     let mut secrets = Secrets::load(ui)?;
 
     if let Some(credential) = secrets
-        .git_credential(&identity, &remote.host_url, forge)
+        .git_credential(&identity, &host, config.forge(&host))
         .await?
     {
         write_credential(std::io::stdout().lock(), &credential)?;
@@ -180,19 +191,59 @@ async fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Answer an `erase` request: Git rejected the token rt gave, tell what to
+/// do about it. rt does not erase anything.
+fn erase(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
+    let Some((identity, host)) = identity(ui, config)? else {
+        return Ok(());
+    };
+    let Some(id) = identity.tokens.get(&host).and_then(|t| t.git.as_ref())
+    else {
+        return Ok(());
+    };
+
+    if let Some(token) = TokenStore::load()?.get(id) {
+        let host_arg = if host == GITHUB_HOST {
+            String::new()
+        } else {
+            format!(" --host {host}")
+        };
+        ui_hint!(
+            ui,
+            "{host} rejected the token \"{id}\". Log in again with `rt \
+             identity login {id}{host_arg}`. The organizations restricting \
+             the access of OAuth apps must approve rt first, request it on \
+             https://{host}/settings/connections/applications/{}",
+            token.client_id
+        );
+    } else {
+        ui_hint!(
+            ui,
+            "{host} rejected the token \"{id}\" of {}: check it is still \
+             valid and has access to the repository",
+            Secrets::path()?.display()
+        );
+    }
+
+    Ok(())
+}
+
 /// Execute the `rt credential` command.
 pub async fn run(ui: &Ui<'_>, config: &Config, args: &CredentialArgs) -> i32 {
-    match args.operation {
-        Operation::Get => match get(ui, config).await {
-            Ok(()) => 0,
-            Err(err) => {
-                ui.error(err);
-                1
-            }
-        },
-        // Git informs the helpers of the result of the authentication. The
-        // tokens are managed in the secrets file, there is nothing to do.
-        Operation::Store | Operation::Erase => 0,
+    let result = match args.operation {
+        Operation::Get => get(ui, config).await,
+        Operation::Erase => erase(ui, config),
+        // Git tells the credentials worked. rt gave them from its own
+        // files, there is nothing to store.
+        Operation::Store => Ok(()),
+    };
+
+    match result {
+        Ok(()) => 0,
+        Err(err) => {
+            ui.error(err);
+            1
+        }
     }
 }
 
