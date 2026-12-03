@@ -147,6 +147,9 @@ None
   displayed without them instead of making `rt tree` crash.
 - **list**, **todo**: The `--host local` filter, suggested by the help, now
   selects the repositories without remote. It matched nothing.
+- **resolve**: The fzf preview shows the state of the workspace of the
+  tree-space given with `--tree` or `--kind`, instead of the main one, without
+  the warnings of `rt resolve`.
 - **resolve-url**: Return the main workspace of the repository, or the one of
   the tree-space given with `--tree`, instead of the last workspace found. Exit
   with code 2 when nothing matches, as `rt resolve` does.
