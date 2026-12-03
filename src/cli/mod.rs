@@ -9,6 +9,8 @@ use std::process::exit;
 use clap::Parser;
 use clap::Subcommand;
 use clap::ValueEnum;
+use clap::builder::Styles;
+use clap::builder::styling::AnsiColor;
 
 mod clean;
 mod clone;
@@ -52,9 +54,19 @@ pub enum ColorBehavior {
     Always,
 }
 
+/// Colors of the help, as cargo and other Rust tools color theirs.
+const HELP_STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold())
+    .literal(AnsiColor::Cyan.on_default().bold())
+    .placeholder(AnsiColor::Cyan.on_default())
+    .error(AnsiColor::Red.on_default().bold())
+    .valid(AnsiColor::Cyan.on_default().bold())
+    .invalid(AnsiColor::Yellow.on_default().bold());
+
 #[allow(clippy::missing_docs_in_private_items)]
 #[derive(Parser)]
-#[command(version, about, long_about = None)]
+#[command(version, about, long_about = None, styles = HELP_STYLES)]
 struct Args {
     /// Action to perform.
     #[command(subcommand)]
@@ -206,5 +218,28 @@ pub async fn run() -> i32 {
         Action::RefreshCache(args) => refresh_cache::run(&ui, &config, args),
         Action::Insert(args) => insert::run(&mut ui, &config, args).await,
         Action::Credential(args) => credential::run(&ui, &config, &args),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn help_is_colored() {
+        let help = Args::command().render_help().ansi().to_string();
+        let header = AnsiColor::Green.on_default().bold();
+        let literal = AnsiColor::Cyan.on_default().bold();
+
+        assert!(
+            help.contains(&format!("{header}Usage:{header:#}")),
+            "{help}"
+        );
+        assert!(
+            help.contains(&format!("{literal}clean{literal:#}")),
+            "{help}"
+        );
     }
 }
