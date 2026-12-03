@@ -82,8 +82,7 @@ impl JujutsuCommand {
         }
     }
 
-    /// Get the output lines of the command. Managing the case where the
-    /// workspace is now stalled and needs to be updated.
+    /// Get the output lines of the command.
     pub fn output_lines(&mut self) -> Result<Vec<String>, Box<dyn Error>> {
         let output = self.output()?;
         Ok(String::from_utf8(output.stdout)?
@@ -93,8 +92,7 @@ impl JujutsuCommand {
             .collect())
     }
 
-    /// Execute the command and checks it succeeds. Managing the case where
-    /// the workspace is now stalled and needs to be updated.
+    /// Execute the command and check that it succeeds.
     pub fn status(&mut self) -> Result<(), Box<dyn Error>> {
         self.output().map(|_| ())
     }
