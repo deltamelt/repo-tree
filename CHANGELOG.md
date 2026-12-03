@@ -97,6 +97,10 @@ None
   `github.com`.
 - **gh**: `rt gh` runs the GitHub CLI with the API token of the identity of the
   repository it works on.
+- **identity**: `rt identity login` logs in to GitHub in the browser, with the
+  OAuth device flow, and stores the token for the identities to use like a
+  token of `secrets.toml`. `host.<host>.oauth_client_id` sets the OAuth app
+  of a GitHub Enterprise host.
 - **utils**: The generated shell utils run `gh` through `rt gh`.
 
 ### Fixed bugs

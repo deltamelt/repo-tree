@@ -15,7 +15,7 @@ use clap::builder::styling::AnsiColor;
 mod clean;
 mod clone;
 mod complete_env;
-mod credential;
+pub mod credential;
 mod fetch;
 mod gh;
 mod git;

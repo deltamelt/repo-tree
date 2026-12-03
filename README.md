@@ -554,6 +554,32 @@ identity of GitHub itself, as gist paths do not tell their owner.
 `rt identity setup-git` writes the same section for `https://gist.github.com`
 when `github.com` has a Git token.
 
+#### Logging in to GitHub
+
+Instead of creating a token by hand, `rt identity login <name>` logs in to
+GitHub in the browser: open the page it prints and enter the code it gives.
+The token is stored under `<name>` in `$XDG_STATE_HOME/repo-tree/tokens.toml`
+(`~/.local/state/repo-tree/tokens.toml` by default), a file `rt` owns and only
+you can read. Identities use it like a token of `secrets.toml`, which cannot
+have a token of the same name:
+
+```toml
+# config.toml
+[identities.default]
+tokens.'github.com' = { git = 'github-login', api = 'github-login' }
+```
+
+The token is only valid for the host it was obtained from. `--host` logs in to
+a GitHub Enterprise host, whose OAuth app is set in the configuration (create
+one with the device flow enabled):
+
+```toml
+[host.'github.example.com']
+name = 'work'
+forge = 'GitHub'
+oauth_client_id = 'Ov23li...'
+```
+
 #### GitHub CLI
 
 `rt gh` runs [`gh`](https://cli.github.com/) with the `api` token of the

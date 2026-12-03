@@ -285,6 +285,18 @@ impl Identities {
         hosts
     }
 
+    /// Find out if an identity uses the token for the host.
+    pub fn uses_token(&self, host: &str, id: &str) -> bool {
+        self.0
+            .values()
+            .filter_map(|identity| identity.tokens.get(host))
+            .any(|tokens| {
+                [&tokens.git, &tokens.api]
+                    .into_iter()
+                    .any(|token| token.as_deref() == Some(id))
+            })
+    }
+
     /// Check the identities configuration is consistent.
     pub fn check(&self) -> Result<(), ConfigError> {
         if self.is_empty() {
@@ -602,6 +614,9 @@ mod tests {
             identities.git_token_hosts(),
             ["codeberg.org", "github.com"]
         );
+        assert!(identities.uses_token("github.com", "c"));
+        assert!(identities.uses_token("gitlab.com", "b"));
+        assert!(!identities.uses_token("gitlab.com", "a"));
     }
 
     /// Check that a configuration is rejected with the expected message.
