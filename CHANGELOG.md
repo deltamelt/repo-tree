@@ -64,6 +64,9 @@ None
   tags, and locally deleted tags pending some action.
 - Add new command `rt workspace add` and `rt workspace rm` to manage our
   repositories workspace in the different workspace tree-space.
+- **resolve**: A repository with several workspaces resolves to its main
+  workspace, with a warning listing the tree-spaces of the other ones, which
+  `--tree` selects.
 - **identity**: Configure the identities to use in the repositories: a
   `default` identity and identities overriding part of it for a host, a
   directory of a host or a single repository.
@@ -144,8 +147,6 @@ None
   displayed without them instead of making `rt tree` crash.
 - **list**, **todo**: The `--host local` filter, suggested by the help, now
   selects the repositories without remote. It matched nothing.
-- **resolve**: Resolving a repository with several workspaces no longer
-  crashes when the tree-space selected with fzf is unknown.
 - **resolve-url**: Return the main workspace of the repository, or the one of
   the tree-space given with `--tree`, instead of the last workspace found. Exit
   with code 2 when nothing matches, as `rt resolve` does.

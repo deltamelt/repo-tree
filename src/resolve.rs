@@ -371,35 +371,30 @@ pub fn resolve<'repo_tree>(
     Box<dyn Error>,
 > {
     if let Some(repo) = resolve_repo(ui, config, repo_tree, repo_id, filter)? {
-        let workspace = if filter.is_all() && repo.workspaces.len() != 1 {
-            let names = repo
+        let workspace = get_workspace(ui, repo, filter).expect(
+            "resolve_repo only returns repositories with a workspace matching \
+             the filter",
+        );
+
+        if filter.is_all() {
+            let others: Vec<&String> = repo
                 .workspaces
                 .iter()
+                .filter(|w| *w != workspace)
                 .filter_map(Workspace::tree_space)
-                .map(|tree_space| tree_space.name(config));
-            if let Some(name) = fzf_ask(names)? {
-                let tree_space = TreeSpace::from_name(config, &name)
-                    .ok_or_else(|| format!("Unknown tree-space {name:?}"))?;
-                repo.get_tree_workspace(ui, &tree_space).ok_or_else(|| {
-                    format!(
-                        "The repository {} has no workspace in the {name} \
-                         tree-space",
-                        repo.id.name
-                    )
-                })?
-            } else {
-                ui.hint(
-                    "No tree space specified, defaulting to the default \
-                     workspace",
+                .map(|tree_space| tree_space.name(config))
+                .collect();
+            if !others.is_empty() {
+                ui_warning!(
+                    ui,
+                    "{} also has workspaces in the tree-spaces: {}. Use \
+                     --tree to resolve to one of them",
+                    repo.id.name,
+                    itertools::join(others, ", ")
                 );
-                repo.get_main_workspace(ui)
             }
-        } else {
-            get_workspace(ui, repo, filter).expect(
-                "resolve_repo only returns repositories with a workspace \
-                 matching the filter",
-            )
-        };
+        }
+
         Ok(Some((repo, workspace)))
     } else {
         Ok(None)

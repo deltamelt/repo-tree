@@ -211,20 +211,22 @@ fn tree_with_workspace() -> Env {
 }
 
 #[test]
-fn resolve_repository_with_workspaces_asks_the_tree_space() {
+fn resolve_repository_with_workspaces_defaults_to_the_main_one() {
     let env = tree_with_workspace();
 
-    let assert = env
-        .rt()
-        .env("FZF_PICK", "agent")
-        .args(["resolve", "owner/repo"])
-        .assert()
-        .success();
-    assert_eq!(
-        stdout(&assert),
-        line(&env.root.join("agent/example/owner/repo"))
+    let (out, err) = resolve(&env, &["owner/repo"], 0);
+    assert_eq!(out, line(&env.dev_path("owner/repo")));
+    assert!(
+        err.contains(
+            "owner/repo also has workspaces in the tree-spaces: agent. Use \
+             --tree to resolve to one of them"
+        ),
+        "{err}"
     );
 
+    let (out, err) = resolve(&env, &["--tree", "agent", "owner/repo"], 0);
+    assert_eq!(out, line(&env.root.join("agent/example/owner/repo")));
+    assert!(!err.contains("also has workspaces"), "{err}");
     assert_eq!(
         resolve(&env, &["--kind", "workspace", "owner/repo"], 0).0,
         line(&env.root.join("agent/example/owner/repo"))
@@ -232,24 +234,6 @@ fn resolve_repository_with_workspaces_asks_the_tree_space() {
     assert_eq!(
         resolve(&env, &["--tree", "dev", "owner/repo"], 0).0,
         line(&env.dev_path("owner/repo"))
-    );
-}
-
-#[test]
-fn resolve_repository_with_workspaces_and_unknown_tree_space_fails() {
-    let env = tree_with_workspace();
-
-    let assert = env
-        .rt()
-        .env("FZF_PICK", "garbage")
-        .args(["resolve", "owner/repo"])
-        .assert()
-        .code(1);
-
-    assert!(
-        stderr(&assert).contains("Unknown tree-space \"garbage\""),
-        "{}",
-        stderr(&assert)
     );
 }
 
