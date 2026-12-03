@@ -339,3 +339,37 @@ fn rejected_login_token_asks_to_log_in_again() {
         "{err}"
     );
 }
+
+#[test]
+fn github_apps_get_their_own_permissions() {
+    let env = Env::new();
+    env.write_raw_config(&format!(
+        "root = '{}'\n\n[host.'github.com']\nname = 'github'\nforge = \
+         'GitHub'\noauth_client_id = 'Iv23liApp'\n{}",
+        env.root.display(),
+        IDENTITIES.replace("'login'", "'app'")
+    ));
+    let server = OAuthServer::start(&[DEVICE_CODE, TOKEN]);
+
+    login(&env, &server, &["app"]).assert().success();
+
+    assert_eq!(
+        server.requests()[0],
+        "/login/device/code client_id=Iv23liApp&scope=offline_access"
+    );
+
+    let assert = env
+        .rt()
+        .args(["credential", "erase"])
+        .write_stdin("protocol=https\nhost=github.com\npath=org/repo.git\n\n")
+        .assert()
+        .success();
+    let err = stderr(&assert);
+    assert!(
+        err.contains(
+            "The GitHub App must be installed on the organization or the \
+             repository first"
+        ),
+        "{err}"
+    );
+}

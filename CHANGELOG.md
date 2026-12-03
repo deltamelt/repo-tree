@@ -107,6 +107,8 @@ None
 - **identity**: When Git rejects a token, `rt credential` tells which one,
   and for a token of `rt identity login`, how to log in again or have an
   organization approve the rt OAuth app.
+- **identity**: `oauth_client_id` can be the client ID of a GitHub App, whose
+  tokens have the permissions of the app.
 - **utils**: The generated shell utils run `gh` through `rt gh`.
 
 ### Fixed bugs

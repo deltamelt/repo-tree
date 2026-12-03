@@ -588,6 +588,11 @@ forge = 'GitHub'
 oauth_client_id = 'Ov23li...'
 ```
 
+`oauth_client_id` can also be the client ID of a GitHub App (`Iv...`), with
+the device flow enabled. Its tokens get the permissions of the app instead of
+scopes, and only reach the organizations and repositories where the app is
+installed, rather than those which approved the OAuth app.
+
 #### GitHub CLI
 
 `rt gh` runs [`gh`](https://cli.github.com/) with the `api` token of the

@@ -13,6 +13,7 @@ use crate::cli::get_cwd;
 use crate::config::Config;
 use crate::config::ResolvedIdentity;
 use crate::oauth::TokenStore;
+use crate::oauth::is_github_app;
 use crate::repo_id::Remote;
 use crate::repo_id::RepoId;
 use crate::repository::Repository;
@@ -208,13 +209,22 @@ fn erase(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
         } else {
             format!(" --host {host}")
         };
+        let organizations = if is_github_app(&token.client_id) {
+            "The GitHub App must be installed on the organization or the \
+             repository first, ask one of its owners"
+                .to_string()
+        } else {
+            format!(
+                "The organizations restricting the access of OAuth apps must \
+                 approve rt first, request it on \
+                 https://{host}/settings/connections/applications/{}",
+                token.client_id
+            )
+        };
         ui_hint!(
             ui,
             "{host} rejected the token \"{id}\". Log in again with `rt \
-             identity login {id}{host_arg}`. The organizations restricting \
-             the access of OAuth apps must approve rt first, request it on \
-             https://{host}/settings/connections/applications/{}",
-            token.client_id
+             identity login {id}{host_arg}`. {organizations}"
         );
     } else {
         ui_hint!(

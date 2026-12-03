@@ -20,10 +20,20 @@ use thiserror::Error;
 /// Client ID of the rt OAuth app on GitHub.
 pub const GITHUB_OAUTH_CLIENT_ID: &str = "Ov23liNv1WZ65cXFygCP";
 
-/// Scopes rt asks for: the repositories and gists for Git, the organizations
-/// and workflows for `gh`. `offline_access` makes the token expire, with a
-/// refresh token to renew it.
-const SCOPES: &str = "repo gist read:org workflow offline_access";
+/// Scopes rt asks an OAuth app for: the repositories and gists for Git, the
+/// organizations and workflows for `gh`. `offline_access` makes the token
+/// expire, with a refresh token to renew it.
+const OAUTH_APP_SCOPES: &str = "repo gist read:org workflow offline_access";
+
+/// Scopes rt asks a GitHub App for: the permissions of the app apply, the
+/// only scope is `offline_access`.
+const GITHUB_APP_SCOPES: &str = "offline_access";
+
+/// Find out if the client ID is the one of a GitHub App rather than of an
+/// OAuth app: the client IDs of GitHub Apps start with `Iv`.
+pub fn is_github_app(client_id: &str) -> bool {
+    client_id.starts_with("Iv")
+}
 
 /// Seconds before its expiration from which a token is renewed.
 const EXPIRATION_MARGIN: i64 = 300;
@@ -216,7 +226,17 @@ where
         &client,
         host,
         "login/device/code",
-        &[("client_id", client_id), ("scope", SCOPES)],
+        &[
+            ("client_id", client_id),
+            (
+                "scope",
+                if is_github_app(client_id) {
+                    GITHUB_APP_SCOPES
+                } else {
+                    OAUTH_APP_SCOPES
+                },
+            ),
+        ],
     )
     .await?
     {
@@ -411,6 +431,14 @@ mod tests {
             }
             .is_expired(at("2100-01-01T00:00:00Z"))
         );
+    }
+
+    #[test]
+    fn github_apps_are_recognized() {
+        assert!(is_github_app("Iv23liAbCdEf"));
+        assert!(is_github_app("Iv1.0123456789abcdef"));
+        assert!(!is_github_app(GITHUB_OAUTH_CLIENT_ID));
+        assert!(!is_github_app("0123456789abcdef0123"));
     }
 
     #[test]
