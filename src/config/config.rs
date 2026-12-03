@@ -159,6 +159,23 @@ impl Config {
         self.remote_hosts.get(host)
     }
 
+    /// Get the warnings about the configuration: settings which are valid
+    /// but cannot have any effect.
+    pub fn warnings(&self) -> Vec<String> {
+        self.repository
+            .patterns_within(&self.root)
+            .into_iter()
+            .map(|glob| {
+                format!(
+                    "The ignore pattern {:?} only matches repositories within \
+                     the repo tree {}, which cannot be ignored",
+                    glob.glob(),
+                    self.root.display()
+                )
+            })
+            .collect()
+    }
+
     /// Find out if the specified path is to be ignored regarding the
     /// configuration.
     pub fn should_be_ignored(&self, path: &Path) -> bool {
