@@ -149,7 +149,7 @@ fn write_credential<W: Write>(
 }
 
 /// Answer a `get` request.
-fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
+async fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
     let request = Request::read(std::io::stdin().lock())?;
 
     if request.protocol.as_deref() != Some("https") {
@@ -168,10 +168,11 @@ fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
     let forge = config
         .get_remote_host(&remote.host_url)
         .and_then(|h| h.info.forge.as_ref());
-    let secrets = Secrets::load(ui)?;
+    let mut secrets = Secrets::load(ui)?;
 
-    if let Some(credential) =
-        secrets.git_credential(&identity, &remote.host_url, forge)?
+    if let Some(credential) = secrets
+        .git_credential(&identity, &remote.host_url, forge)
+        .await?
     {
         write_credential(std::io::stdout().lock(), &credential)?;
     }
@@ -180,9 +181,9 @@ fn get(ui: &Ui<'_>, config: &Config) -> Result<(), Box<dyn Error>> {
 }
 
 /// Execute the `rt credential` command.
-pub fn run(ui: &Ui<'_>, config: &Config, args: &CredentialArgs) -> i32 {
+pub async fn run(ui: &Ui<'_>, config: &Config, args: &CredentialArgs) -> i32 {
     match args.operation {
-        Operation::Get => match get(ui, config) {
+        Operation::Get => match get(ui, config).await {
             Ok(()) => 0,
             Err(err) => {
                 ui.error(err);

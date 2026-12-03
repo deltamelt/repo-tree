@@ -569,7 +569,10 @@ have a token of the same name:
 tokens.'github.com' = { git = 'github-login', api = 'github-login' }
 ```
 
-The token is only valid for the host it was obtained from. `--host` logs in to
+The token expires after 8 hours. When it expired, `rt credential` and `rt gh`
+renew it before using it, with a refresh token valid 6 months; once that one
+expired too, they ask you to log in again. The token is only valid for the host
+it was obtained from. `--host` logs in to
 a GitHub Enterprise host, whose OAuth app is set in the configuration (create
 one with the device flow enabled):
 

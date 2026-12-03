@@ -187,3 +187,123 @@ fn login_reports_a_disabled_device_flow() {
         stderr(&assert)
     );
 }
+
+/// Store the token `login` for github.com, its access token expiring at
+/// `expires_at` and its refresh token at `refresh_expires_at`.
+fn store_token(env: &Env, expires_at: &str, refresh_expires_at: &str) {
+    let tokens = env.tokens_file();
+    common::write(
+        &tokens,
+        &format!(
+            "[login]\nhost = 'github.com'\nclient_id = 'app'\naccess_token = \
+             'ghu_old'\nexpires_at = '{expires_at}'\nrefresh_token = \
+             'ghr_old'\nrefresh_token_expires_at = '{refresh_expires_at}'\n"
+        ),
+    );
+    fs::set_permissions(&tokens, fs::Permissions::from_mode(0o600))
+        .expect("cannot set the permissions of the tokens");
+}
+
+/// Run `rt credential get` for a github.com repository against the fake
+/// server.
+fn credential_get(env: &Env, server: &OAuthServer) -> assert_cmd::Command {
+    let mut cmd = env.rt();
+    cmd.env("RT_OAUTH_URL", &server.url)
+        .args(["credential", "get"])
+        .write_stdin(
+            "protocol=https\nhost=github.com\npath=owner/repo.git\n\n",
+        );
+    cmd
+}
+
+#[test]
+fn valid_token_is_used_as_it_is() {
+    let env = Env::new();
+    env.write_config(IDENTITIES);
+    store_token(&env, "2100-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
+    let server = OAuthServer::start(&[]);
+
+    let assert = credential_get(&env, &server).assert().success();
+
+    assert_eq!(
+        stdout(&assert),
+        "username=x-access-token\npassword=ghu_old\n"
+    );
+}
+
+#[test]
+fn expired_token_is_renewed_when_used() {
+    let env = Env::new();
+    env.write_config(IDENTITIES);
+    store_token(&env, "2026-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
+    let server = OAuthServer::start(&[TOKEN]);
+
+    let assert = credential_get(&env, &server).assert().success();
+
+    assert_eq!(
+        stdout(&assert),
+        "username=x-access-token\npassword=ghu_access\n"
+    );
+    assert_eq!(
+        server.requests(),
+        ["/login/oauth/access_token \
+          client_id=app&grant_type=refresh_token&refresh_token=ghr_old"]
+    );
+    let content =
+        fs::read_to_string(env.tokens_file()).expect("cannot read tokens");
+    assert!(content.contains("ghr_refresh"), "{content}");
+    assert!(!content.contains("ghr_old"), "{content}");
+}
+
+#[test]
+fn gh_gets_the_renewed_token() {
+    let env = Env::new();
+    env.write_config(IDENTITIES);
+    env.fake_bin("gh", "printf 'GH_TOKEN=%s\\n' \"$GH_TOKEN\"");
+    store_token(&env, "2026-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
+    let server = OAuthServer::start(&[TOKEN]);
+
+    let assert = env
+        .rt()
+        .env("RT_OAUTH_URL", &server.url)
+        .args(["gh", "api", "user"])
+        .assert()
+        .success();
+
+    assert_eq!(stdout(&assert), "GH_TOKEN=ghu_access\n");
+}
+
+#[test]
+fn expired_refresh_token_asks_to_log_in_again() {
+    let env = Env::new();
+    env.write_config(IDENTITIES);
+    store_token(&env, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
+    let server = OAuthServer::start(&[]);
+
+    let assert = credential_get(&env, &server).assert().code(1);
+
+    assert!(
+        stderr(&assert).contains(
+            "The token expired and cannot be renewed: log in again with `rt \
+             identity login login`"
+        ),
+        "{}",
+        stderr(&assert)
+    );
+}
+
+#[test]
+fn revoked_refresh_token_asks_to_log_in_again() {
+    let env = Env::new();
+    env.write_config(IDENTITIES);
+    store_token(&env, "2026-01-01T00:00:00Z", "2100-01-01T00:00:00Z");
+    let server = OAuthServer::start(&[r#"{"error": "bad_refresh_token"}"#]);
+
+    let assert = credential_get(&env, &server).assert().code(1);
+
+    assert!(
+        stderr(&assert).contains("log in again with `rt identity login login`"),
+        "{}",
+        stderr(&assert)
+    );
+}

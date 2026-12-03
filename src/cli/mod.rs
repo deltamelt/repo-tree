@@ -177,7 +177,7 @@ pub async fn run() -> i32 {
                 return 1;
             }
         };
-        return gh::run(&Ui::new(&config), &config, &raw_args[2..]);
+        return gh::run(&Ui::new(&config), &config, &raw_args[2..]).await;
     }
 
     let args = Args::parse();
@@ -211,13 +211,13 @@ pub async fn run() -> i32 {
         Action::Repo(args) => repo::run(&mut ui, &config, args).await,
         Action::Workspace(args) => workspace::run(&ui, &config, args),
         Action::Git(args) => git::run(&mut ui, &config, args).await,
-        Action::Gh(args) => gh::run(&ui, &config, &args.args),
+        Action::Gh(args) => gh::run(&ui, &config, &args.args).await,
         Action::Identity(args) => identity::run(&mut ui, &config, args).await,
         Action::Clone(args) => clone::run(&mut ui, &config, args).await,
         Action::Rm(args) => rm::run(&ui, &config, args),
         Action::RefreshCache(args) => refresh_cache::run(&ui, &config, args),
         Action::Insert(args) => insert::run(&mut ui, &config, args).await,
-        Action::Credential(args) => credential::run(&ui, &config, &args),
+        Action::Credential(args) => credential::run(&ui, &config, &args).await,
     }
 }
 
