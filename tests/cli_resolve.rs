@@ -19,11 +19,13 @@ fn tree() -> Env {
         Some(&Env::remote_url("owner/old")),
     );
     env.git_repo(&env.root.join("local/notes"), None);
-    // A fake fzf, recording its input and printing $FZF_PICK.
+    // A fake fzf, recording its arguments and input, and printing $FZF_PICK.
     env.fake_bin(
         "fzf",
         &format!(
-            "cat > {}\nprintf '%s\\n' \"$FZF_PICK\"",
+            "printf '%s\\n' \"$@\" > {}\ncat > {}\nprintf '%s\\n' \
+             \"$FZF_PICK\"",
+            env.outside.join("fzf-args").display(),
             env.outside.join("fzf-input").display()
         ),
     );
@@ -156,6 +158,33 @@ fn resolve_without_identifier_asks_fzf() {
         input.lines().any(|l| l == "example/owner/rocket"),
         "{input}"
     );
+}
+
+#[test]
+fn fzf_previews_the_workspace_of_the_tree_space() {
+    let env = tree_with_workspace();
+
+    let (out, _) = resolve_with(&env, "repo", &["--tree", "agent"]);
+
+    assert_eq!(out, line(&env.root.join("agent/example/owner/repo")));
+    let args = std::fs::read_to_string(env.outside.join("fzf-args"))
+        .expect("fzf was run");
+    assert!(
+        args.contains("$(rt resolve --tree 'agent' {} 2>/dev/null)"),
+        "{args}"
+    );
+}
+
+/// Resolve through fzf picking `pick`, with `args`.
+fn resolve_with(env: &Env, pick: &str, args: &[&str]) -> (String, String) {
+    let assert = env
+        .rt()
+        .env("FZF_PICK", pick)
+        .arg("resolve")
+        .args(args)
+        .assert()
+        .success();
+    (stdout(&assert), stderr(&assert))
 }
 
 #[test]
