@@ -64,6 +64,8 @@ None
   tags, and locally deleted tags pending some action.
 - Add new command `rt workspace add` and `rt workspace rm` to manage our
   repositories workspace in the different workspace tree-space.
+- **cli**: The help is colored, as the help of cargo: headers, commands and
+  options stand out.
 - **resolve**: A repository with several workspaces resolves to its main
   workspace, with a warning listing the tree-spaces of the other ones, which
   `--tree` selects.
