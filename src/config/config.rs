@@ -25,7 +25,10 @@ use super::prompt::PromptConfig;
 use super::repository_location::RepositoryLocation;
 use super::tree_space::TreeSpaceConfig;
 use super::ui::UiConfig;
+use crate::cli::credential::GITHUB_HOST;
 use crate::error::ConfigError;
+use crate::forge::Forge;
+use crate::oauth::GITHUB_OAUTH_CLIENT_ID;
 
 /// Configuration of the rt executable.
 #[derive(Serialize, Deserialize, Default)]
@@ -159,6 +162,37 @@ impl Config {
         self.remote_hosts.get(host)
     }
 
+    /// Get the forge of the host, if known.
+    pub fn forge(&self, host: &str) -> Option<&Forge> {
+        self.get_remote_host(host)
+            .and_then(|host| host.info.forge.as_ref())
+    }
+
+    /// Get the client ID of the OAuth app to log in to the host with: the
+    /// configured one, or the rt app for GitHub.
+    pub fn oauth_client_id(&self, host: &str) -> Option<&str> {
+        self.get_remote_host(host)
+            .and_then(|h| h.info.oauth_client_id.as_deref())
+            .or((host == GITHUB_HOST).then_some(GITHUB_OAUTH_CLIENT_ID))
+    }
+
+    /// Get the warnings about the configuration: settings which are valid
+    /// but cannot have any effect.
+    pub fn warnings(&self) -> Vec<String> {
+        self.repository
+            .patterns_within(&self.root)
+            .into_iter()
+            .map(|glob| {
+                format!(
+                    "The ignore pattern {:?} only matches repositories within \
+                     the repo tree {}, which cannot be ignored",
+                    glob.glob(),
+                    self.root.display()
+                )
+            })
+            .collect()
+    }
+
     /// Find out if the specified path is to be ignored regarding the
     /// configuration.
     pub fn should_be_ignored(&self, path: &Path) -> bool {
@@ -186,7 +220,10 @@ mod test {
                         None,
                         ColoredText::new("󰙨", Color::yellow()),
                     ),
-                    info: HostInfo { forge: None },
+                    info: HostInfo {
+                        forge: None,
+                        oauth_client_id: None,
+                    },
                 },
             );
             Self {

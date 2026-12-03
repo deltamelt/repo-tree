@@ -1,9 +1,7 @@
 //! Action to clean the `repo_tree`.
 //! Move the repositories where they belong to and delete empty directories.
 
-use std::fs::create_dir_all;
 use std::fs::remove_dir;
-use std::fs::rename;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -11,9 +9,9 @@ use pollster::FutureExt;
 
 use crate::config::Config;
 use crate::repo_id::ExpectedTreeStrategy;
+use crate::repo_tree::LoadMode;
 use crate::repo_tree::RepoTree;
 use crate::repository::Repository;
-use crate::repository::Workspace;
 use crate::ui::Ui;
 use crate::ui_error;
 
@@ -31,20 +29,44 @@ pub struct CleanArgs {
 pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     // Do not use the cache, assure we have an up-to-date list of repositories
     // before doing any action that will modify the directories.
-    let repo_tree = RepoTree::load_silent(ui, config, true);
-    let repos_to_move: Vec<(&Repository, &Workspace, PathBuf)> = repo_tree
-        .workspace_iter()
-        .filter_map(|(r, w)| {
-            match r
-                .expected_root(ui, config, w, ExpectedTreeStrategy::Exact)
-                .block_on()
-            {
-                Ok(v) => v.and_then(|p| (&p != w.path()).then_some((r, w, p))),
-                Err(err) => {
-                    ui.error(err);
-                    None
-                }
-            }
+    let mode = if args.dry_run {
+        LoadMode::ReadOnly
+    } else {
+        LoadMode::Update
+    };
+    let repo_tree =
+        RepoTree::load_silent_with_empty_dirs(ui, config, true, mode).0;
+    // The workspaces of a repository are moved together, so that the links
+    // between them are updated at once.
+    let repos_to_move: Vec<(&Repository, Vec<(PathBuf, PathBuf)>)> = repo_tree
+        .repo_iter()
+        .filter_map(|repository| {
+            let moves: Vec<(PathBuf, PathBuf)> = repository
+                .workspaces
+                .iter()
+                .filter_map(|workspace| {
+                    match repository
+                        .expected_root(
+                            ui,
+                            config,
+                            workspace,
+                            ExpectedTreeStrategy::Exact,
+                        )
+                        .block_on()
+                    {
+                        Ok(expected) => expected
+                            .filter(|expected| expected != workspace.path())
+                            .map(|expected| {
+                                (workspace.path().clone(), expected)
+                            }),
+                        Err(err) => {
+                            ui.error(err);
+                            None
+                        }
+                    }
+                })
+                .collect();
+            (!moves.is_empty()).then_some((repository, moves))
         })
         .collect();
 
@@ -54,33 +76,27 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
         println!("All repositories are where they belong");
     } else {
         println!("Repositories to move:");
-        for (repository, workspace, expected_root) in repos_to_move {
-            println!(
-                "- {}: {} => {}",
-                repository.id.name,
-                workspace.path().display(),
-                expected_root.display(),
-            );
+        for (repository, moves) in repos_to_move {
+            for (from, to) in &moves {
+                println!(
+                    "- {}: {} => {}",
+                    repository.id.name,
+                    from.display(),
+                    to.display(),
+                );
+            }
 
             if args.dry_run {
                 continue;
             }
 
-            if let Some(parent) = expected_root.parent()
-                && let Err(err) = create_dir_all(parent)
+            let Some(workspace) = repository.workspaces.first() else {
+                continue;
+            };
+            if let Err(err) =
+                repository.get_vcs_repo(workspace).move_workspaces(&moves)
             {
                 ui.error(err);
-                ret = 1;
-                continue;
-            }
-
-            if let Err(err) = rename(workspace.path(), &expected_root) {
-                ui_error!(
-                    ui,
-                    "Cannot move {} to {}: {err}",
-                    workspace.path().display(),
-                    expected_root.display()
-                );
                 ret = 1;
             }
         }
@@ -93,7 +109,7 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
         // Force the cache to be refreshed at the same time as loading the empty
         // directories.
         let empty_dirs =
-            RepoTree::load_silent_with_empty_dirs(ui, config, true)
+            RepoTree::load_silent_with_empty_dirs(ui, config, true, mode)
                 .1
                 .unwrap_or_default();
 

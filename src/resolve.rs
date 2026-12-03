@@ -189,8 +189,38 @@ fn get_candidates<'repo_tree>(
     ret
 }
 
-/// Interactively ask the user to select the repository.
-fn fzf_ask<'c, I>(mut candidates: I) -> Result<Option<String>, Box<dyn Error>>
+/// Quote a value for the shell.
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// Get the fzf preview command, showing the state of the workspace the
+/// candidate resolves to with `filter`. fzf replaces `{}` with the quoted
+/// candidate.
+fn preview_command(config: &Config, filter: &ResolveFilter) -> String {
+    let filter_args = match filter {
+        ResolveFilter::All => String::new(),
+        ResolveFilter::TreeSpace(tree_space) => {
+            format!(" --tree {}", shell_quote(tree_space.name(config)))
+        }
+        ResolveFilter::TreeSpaceKind(kind) => format!(" --kind {kind}"),
+    };
+
+    // The warnings of rt resolve, such as the other workspaces of the
+    // repository, are not part of the state.
+    format!(
+        "rt repo state --color always --verbose --repository \"$(rt \
+         resolve{filter_args} {{}} 2>/dev/null)\""
+    )
+}
+
+/// Interactively ask the user to select the repository, previewing the
+/// workspace it resolves to with `filter`.
+fn fzf_ask<'c, I>(
+    config: &Config,
+    filter: &ResolveFilter,
+    mut candidates: I,
+) -> Result<Option<String>, Box<dyn Error>>
 where
     I: Iterator<Item = &'c String>,
 {
@@ -198,10 +228,7 @@ where
 
     let mut child = Command::new(fzf)
         .arg("--preview")
-        .arg(
-            "rt repo state --color always --verbose --repository \"$(rt \
-             resolve {})\"",
-        )
+        .arg(preview_command(config, filter))
         .arg("--preview-label=STATE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -279,7 +306,7 @@ pub fn resolve_repo<'repo_tree>(
 
     let repo_id = if let Some(repo_id) = repo_id {
         repo_id
-    } else if let Some(repo_id) = fzf_ask(candidates.keys())? {
+    } else if let Some(repo_id) = fzf_ask(config, filter, candidates.keys())? {
         repo_id
     } else {
         ui.error("Nothing selected");
@@ -371,35 +398,30 @@ pub fn resolve<'repo_tree>(
     Box<dyn Error>,
 > {
     if let Some(repo) = resolve_repo(ui, config, repo_tree, repo_id, filter)? {
-        let workspace = if filter.is_all() && repo.workspaces.len() != 1 {
-            let names = repo
+        let workspace = get_workspace(ui, repo, filter).expect(
+            "resolve_repo only returns repositories with a workspace matching \
+             the filter",
+        );
+
+        if filter.is_all() {
+            let others: Vec<&String> = repo
                 .workspaces
                 .iter()
+                .filter(|w| *w != workspace)
                 .filter_map(Workspace::tree_space)
-                .map(|tree_space| tree_space.name(config));
-            if let Some(name) = fzf_ask(names)? {
-                let tree_space = TreeSpace::from_name(config, &name)
-                    .ok_or_else(|| format!("Unknown tree-space {name:?}"))?;
-                repo.get_tree_workspace(ui, &tree_space).ok_or_else(|| {
-                    format!(
-                        "The repository {} has no workspace in the {name} \
-                         tree-space",
-                        repo.id.name
-                    )
-                })?
-            } else {
-                ui.hint(
-                    "No tree space specified, defaulting to the default \
-                     workspace",
+                .map(|tree_space| tree_space.name(config))
+                .collect();
+            if !others.is_empty() {
+                ui_warning!(
+                    ui,
+                    "{} also has workspaces in the tree-spaces: {}. Use \
+                     --tree to resolve to one of them",
+                    repo.id.name,
+                    itertools::join(others, ", ")
                 );
-                repo.get_main_workspace(ui)
             }
-        } else {
-            get_workspace(ui, repo, filter).expect(
-                "resolve_repo only returns repositories with a workspace \
-                 matching the filter",
-            )
-        };
+        }
+
         Ok(Some((repo, workspace)))
     } else {
         Ok(None)
@@ -493,6 +515,33 @@ mod tests {
             .into_iter()
             .map(|(key, repo)| format!("{key} => {}", repo.id.name))
             .collect()
+    }
+
+    #[test]
+    fn preview_resolves_with_the_filter() {
+        let config = Config::test_default();
+        let preview = |filter| preview_command(&config, &filter);
+
+        assert_eq!(
+            preview(ResolveFilter::All),
+            "rt repo state --color always --verbose --repository \"$(rt \
+             resolve {} 2>/dev/null)\""
+        );
+        assert!(
+            preview(ResolveFilter::TreeSpace(TreeSpace::Agent))
+                .contains("$(rt resolve --tree 'agent' {} 2>/dev/null)"),
+            "{}",
+            preview(ResolveFilter::TreeSpace(TreeSpace::Agent))
+        );
+        assert!(
+            preview(ResolveFilter::TreeSpaceKind(TreeSpaceKind::Workspace))
+                .contains("$(rt resolve --kind workspace {} 2>/dev/null)"),
+        );
+    }
+
+    #[test]
+    fn shell_quoting() {
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 
     #[test]

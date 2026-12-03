@@ -4,6 +4,7 @@ pub mod identity;
 pub mod jujutsu;
 use std::error::Error;
 use std::fmt::Display;
+use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -297,12 +298,75 @@ pub trait VcsRepository {
         &self,
         changes: &[ConfigChange],
     ) -> Result<(), Box<dyn Error>>;
+
+    /// Move workspaces of the repository, given as `(from, to)` paths,
+    /// keeping the workspaces of the repository linked together.
+    fn move_workspaces(
+        &self,
+        moves: &[(PathBuf, PathBuf)],
+    ) -> Result<(), Box<dyn Error>>;
+}
+
+/// A directory moved to a new location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Move {
+    /// Former location.
+    pub from: PathBuf,
+    /// New location.
+    pub to: PathBuf,
+}
+
+impl Move {
+    /// Get the location of `path` after the move, `None` if it was not moved.
+    pub fn relocate(&self, path: &Path) -> Option<PathBuf> {
+        path.strip_prefix(&self.from)
+            .ok()
+            .map(|rest| self.to.join(rest))
+    }
+}
+
+/// Move directories, creating the parent directories of their destination.
+/// Stop at the first failure. Return the moves done, with canonical paths,
+/// and the failure if any, so that the caller can update what moved even
+/// when a move failed.
+pub fn rename_dirs(
+    moves: &[(PathBuf, PathBuf)],
+) -> (Vec<Move>, Result<(), Box<dyn Error>>) {
+    let mut done = Vec::new();
+
+    for (from, to) in moves {
+        let result = (|| -> Result<Move, Box<dyn Error>> {
+            let from = from.canonicalize()?;
+            let parent = to.parent().ok_or("no parent directory")?;
+            fs::create_dir_all(parent)?;
+            let to = parent
+                .canonicalize()?
+                .join(to.file_name().ok_or("no directory name")?);
+            fs::rename(&from, &to)?;
+            Ok(Move { from, to })
+        })();
+
+        match result {
+            Ok(done_move) => done.push(done_move),
+            Err(err) => {
+                return (
+                    done,
+                    Err(format!(
+                        "Cannot move {} to {}: {err}",
+                        from.display(),
+                        to.display()
+                    )
+                    .into()),
+                );
+            }
+        }
+    }
+
+    (done, Ok(()))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::test_utils::no_colors;
 

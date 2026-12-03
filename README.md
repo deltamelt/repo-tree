@@ -372,8 +372,10 @@ conflict = { text = "󰝧", color = "bright red" }
 
 ### Configuring repositories to ignore
 
-You can allow some repositories to leave outside the repo tree in specific
-location. You cannot ignore repositories within the repo tree.
+You can allow some repositories to live outside the repo tree in specific
+locations. Repositories within the repo tree cannot be ignored: `rt` warns
+about the patterns which can only match within it. To keep copies of a
+repository in the repo tree, use a workspace tree-space instead.
 
 To configure how to ignore repositories, specify a list of glob matching
 patterns which would match repository location to ignore.
@@ -491,9 +493,9 @@ repository in `github.com/company/legacy` is authored by
 `rt identity show` displays the identity of the current repository, the
 identities it is made of and how the repository configuration differs from it.
 `rt identity apply` writes the identity in the configuration of the repository
-(`--all` for all the repositories of the repo tree): `user.name`, `user.email`
-and the signing configuration of Jujutsu, and of Git for Git and colocated
-repositories. Only the configuration of the repository itself is written, so
+(`--all` for all the repositories of the repo tree, `--dry-run` to only print
+the changes): `user.name`, `user.email` and the signing configuration of
+Jujutsu, and of Git for Git and colocated repositories. Only the configuration of the repository itself is written, so
 your user configuration stays the fallback for the repositories outside the repo
 tree.
 
@@ -547,10 +549,49 @@ only `rt` answers. `useHttpPath` makes Git give the path of the repository to
 to Jujutsu, which runs Git to fetch and push. `rt` must be in the `PATH` of the
 programs running Git.
 
+When the host rejects a token, Git tells `rt credential`, which prints the
+token at fault. For a token of `rt identity login`, it also tells how to log in
+again, and where to ask an organization restricting the access of OAuth apps to
+approve `rt`.
+
 Gists are cloned from `gist.github.com`, with the `github.com` tokens of the
 identity of GitHub itself, as gist paths do not tell their owner.
 `rt identity setup-git` writes the same section for `https://gist.github.com`
 when `github.com` has a Git token.
+
+#### Logging in to GitHub
+
+Instead of creating a token by hand, `rt identity login <name>` logs in to
+GitHub in the browser: open the page it prints and enter the code it gives.
+The token is stored under `<name>` in `$XDG_STATE_HOME/repo-tree/tokens.toml`
+(`~/.local/state/repo-tree/tokens.toml` by default), a file `rt` owns and only
+you can read. Identities use it like a token of `secrets.toml`, which cannot
+have a token of the same name:
+
+```toml
+# config.toml
+[identities.default]
+tokens.'github.com' = { git = 'github-login', api = 'github-login' }
+```
+
+The token expires after 8 hours. When it expired, `rt credential` and `rt gh`
+renew it before using it, with a refresh token valid 6 months; once that one
+expired too, they ask you to log in again. The token is only valid for the host
+it was obtained from. `--host` logs in to
+a GitHub Enterprise host, whose OAuth app is set in the configuration (create
+one with the device flow enabled):
+
+```toml
+[host.'github.example.com']
+name = 'work'
+forge = 'GitHub'
+oauth_client_id = 'Ov23li...'
+```
+
+`oauth_client_id` can also be the client ID of a GitHub App (`Iv...`), with
+the device flow enabled. Its tokens get the permissions of the app instead of
+scopes, and only reach the organizations and repositories where the app is
+installed, rather than those which approved the OAuth app.
 
 #### GitHub CLI
 

@@ -14,6 +14,9 @@ use crate::forge::Forge;
 pub struct HostInfo {
     /// Associated forge.
     pub forge: Option<Forge>,
+    /// Client ID of the OAuth app `rt identity login` logs in with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_client_id: Option<String>,
 }
 
 /// Configuration of a remote host.
@@ -74,7 +77,10 @@ pub fn default_remote_hosts() -> RemoteHosts {
                     None,
                     ColoredText::new(repr_text, repr_color),
                 ),
-                info: HostInfo { forge },
+                info: HostInfo {
+                    forge,
+                    oauth_client_id: None,
+                },
             },
         )
     })

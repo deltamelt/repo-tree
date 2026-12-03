@@ -75,6 +75,20 @@ fn dry_run_changes_nothing_and_terminates() {
 }
 
 #[test]
+fn dry_run_forgets_no_workspace() {
+    let env = Env::new();
+    let main = env.dev_path("owner/repo");
+    env.jj_repo(&main, Some(&Env::remote_url("owner/repo")));
+    let agent = env.jj_agent_workspace(&main, "owner/repo");
+    std::fs::remove_dir_all(&agent).expect("cannot remove the workspace");
+
+    env.rt().args(["clean", "--dry-run"]).assert().success();
+
+    let workspaces = env.jj(&main, &["workspace", "list"]);
+    assert!(workspaces.contains("agent:"), "{workspaces}");
+}
+
+#[test]
 fn nested_empty_directories_are_removed() {
     let env = Env::new();
     env.git_repo(
@@ -118,6 +132,64 @@ fn agent_workspaces_are_where_they_belong() {
         stdout(&assert)
     );
     assert!(agent.join(".jj").is_dir());
+}
+
+#[test]
+fn moved_workspaces_stay_linked() {
+    let env = Env::new();
+    // The repository was renamed on the forge: the main repository and its
+    // agent workspace both move.
+    let main = env.dev_path("old/repo");
+    env.jj_repo(&main, Some(&Env::remote_url("new/repo")));
+    let agent = env.jj_agent_workspace(&main, "old/repo");
+    // A workspace outside the repo tree does not move, but the main one
+    // does.
+    let outside = env.outside.join("review");
+    env.jj(
+        &main,
+        &[
+            "workspace",
+            "add",
+            "--name",
+            "review",
+            outside.to_str().expect("UTF-8 path"),
+        ],
+    );
+
+    env.rt().arg("clean").assert().success();
+
+    let main = env.dev_path("new/repo");
+    let agent_moved = env.root.join("agent/example/new/repo");
+    assert!(!agent.exists());
+    let workspaces = env.jj(
+        &main,
+        &[
+            "workspace",
+            "list",
+            "-T",
+            "name ++ \" \" ++ root ++ \"\\n\"",
+        ],
+    );
+    assert!(
+        workspaces.contains(&format!("default {}\n", main.display())),
+        "{workspaces}"
+    );
+    assert!(
+        workspaces.contains(&format!("agent {}\n", agent_moved.display())),
+        "{workspaces}"
+    );
+    assert!(
+        workspaces.contains(&format!("review {}\n", outside.display())),
+        "{workspaces}"
+    );
+    // Every workspace still finds the repository.
+    env.jj(&agent_moved, &["status"]);
+    env.jj(&outside, &["status"]);
+
+    // Refreshing the cache keeps the workspaces.
+    env.rt().arg("refresh-cache").assert().success();
+    let workspaces = env.jj(&main, &["workspace", "list"]);
+    assert!(workspaces.contains("agent:"), "{workspaces}");
 }
 
 #[test]
