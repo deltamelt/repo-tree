@@ -1,6 +1,7 @@
 //! Configuration of allowed repository locations outside the repository tree.
 use std::hash::Hash;
 use std::path::Path;
+use std::path::PathBuf;
 
 use globset::Glob;
 use serde::Deserialize;
@@ -31,6 +32,17 @@ impl RepositoryLocation {
             .collect()
     }
 
+    /// Get the patterns which can only match paths within `root`, where
+    /// ignoring does not apply: their fixed leading directories are within
+    /// it.
+    pub fn patterns_within(&self, root: &Path) -> Vec<&Glob> {
+        self.ignore
+            .iter()
+            .chain(self.extend_ignore.iter())
+            .filter(|glob| literal_prefix(glob.glob()).starts_with(root))
+            .collect()
+    }
+
     /// Find out if a repository located at the specified path should be
     /// ignored as being a badly located repository due to not being within the
     /// repo tree.
@@ -50,5 +62,53 @@ impl Default for RepositoryLocation {
             ignore: Self::default_ignore(),
             extend_ignore: Vec::new(),
         }
+    }
+}
+
+/// Get the leading directories of a glob pattern without any wildcard.
+fn literal_prefix(pattern: &str) -> PathBuf {
+    Path::new(pattern)
+        .components()
+        .take_while(|component| {
+            !component
+                .as_os_str()
+                .to_string_lossy()
+                .contains(['*', '?', '[', '{', '\\'])
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_prefix_stops_at_the_first_wildcard() {
+        assert_eq!(literal_prefix("/tmp/**"), Path::new("/tmp"));
+        assert_eq!(literal_prefix("/a/b*/c"), Path::new("/a"));
+        assert_eq!(literal_prefix("/a/{b,c}"), Path::new("/a"));
+        assert_eq!(literal_prefix("**/.*/**"), Path::new(""));
+        assert_eq!(literal_prefix("/a/b"), Path::new("/a/b"));
+    }
+
+    #[test]
+    fn patterns_within_the_root() {
+        let location = RepositoryLocation {
+            ignore: vec![Glob::new("/tmp/**").expect("valid glob")],
+            extend_ignore: vec![
+                Glob::new("/home/user/work/agent/**").expect("valid glob"),
+                Glob::new("/home/user/**").expect("valid glob"),
+                Glob::new("**/.*/**").expect("valid glob"),
+            ],
+        };
+
+        assert_eq!(
+            location
+                .patterns_within(Path::new("/home/user/work"))
+                .iter()
+                .map(|glob| glob.glob())
+                .collect::<Vec<_>>(),
+            ["/home/user/work/agent/**"]
+        );
     }
 }

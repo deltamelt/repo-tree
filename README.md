@@ -372,8 +372,10 @@ conflict = { text = "󰝧", color = "bright red" }
 
 ### Configuring repositories to ignore
 
-You can allow some repositories to leave outside the repo tree in specific
-location. You cannot ignore repositories within the repo tree.
+You can allow some repositories to live outside the repo tree in specific
+locations. Repositories within the repo tree cannot be ignored: `rt` warns
+about the patterns which can only match within it. To keep copies of a
+repository in the repo tree, use a workspace tree-space instead.
 
 To configure how to ignore repositories, specify a list of glob matching
 patterns which would match repository location to ignore.

@@ -184,6 +184,10 @@ pub async fn run() -> i32 {
         ColorBehavior::Never => colored::control::set_override(false),
     }
 
+    for warning in config.warnings() {
+        ui.warning(warning);
+    }
+
     match args.action {
         Action::Resolve(args) => resolve::run(&ui, &config, args),
         Action::ResolveUrl(args) => resolve_url::run(&ui, &config, &args),

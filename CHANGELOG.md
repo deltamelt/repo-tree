@@ -165,6 +165,10 @@ None
 - **clean**: `rt clean --dry-run` no longer changes the repositories: the
   refresh of the cache it does forgot the workspaces whose directory was
   deleted and set the identities.
+- **config**: Warn about the `repository.ignore` and
+  `repository.extend_ignore` patterns which can only match within the repo
+  tree. Repositories within the repo tree cannot be ignored, such patterns
+  were silently without effect.
 - **clean**: Moving a Jujutsu repository or one of its workspaces keeps them
   linked together. The workspaces lost their repository, and the next refresh
   of the cache forgot them as their recorded directory no longer existed.
