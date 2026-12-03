@@ -15,6 +15,7 @@ use jiff::ToSpan;
 use serde::Deserialize;
 use serde::Serialize;
 pub use store::TokenStore;
+use thiserror::Error;
 
 /// Client ID of the rt OAuth app on GitHub.
 pub const GITHUB_OAUTH_CLIENT_ID: &str = "Ov23liNv1WZ65cXFygCP";
@@ -23,6 +24,9 @@ pub const GITHUB_OAUTH_CLIENT_ID: &str = "Ov23liNv1WZ65cXFygCP";
 /// and workflows for `gh`. `offline_access` makes the token expire, with a
 /// refresh token to renew it.
 const SCOPES: &str = "repo gist read:org workflow offline_access";
+
+/// Seconds before its expiration from which a token is renewed.
+const EXPIRATION_MARGIN: i64 = 300;
 
 /// Environment variable replacing `https://<host>` as the base URL of the
 /// OAuth endpoints, for the tests.
@@ -261,6 +265,74 @@ where
     }
 }
 
+/// The login token expired and cannot be renewed: logging in again is
+/// needed.
+#[derive(Debug, Error)]
+#[error("{0}")]
+pub struct LoginExpiredError(String);
+
+impl LoginToken {
+    /// Find out if the access token expired at `now`, or is about to: Git
+    /// may use it for a while.
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        self.expires_at.is_some_and(|expires_at| {
+            now.checked_add(EXPIRATION_MARGIN.seconds())
+                .is_ok_and(|soon| soon >= expires_at)
+        })
+    }
+
+    /// Obtain a new access token with the refresh token. The refresh token
+    /// is renewed too: the former tokens are no longer valid.
+    pub async fn refresh(&self) -> Result<Self, Box<dyn Error>> {
+        let now = Timestamp::now();
+        let refresh_token = match &self.refresh_token {
+            Some(token)
+                if self
+                    .refresh_token_expires_at
+                    .is_none_or(|expires_at| expires_at > now) =>
+            {
+                token
+            }
+            _ => {
+                return Err(LoginExpiredError(
+                    "The token expired and cannot be renewed".to_string(),
+                )
+                .into());
+            }
+        };
+
+        match post::<TokenAnswer>(
+            &client()?,
+            &self.host,
+            "login/oauth/access_token",
+            &[
+                ("client_id", &self.client_id),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ],
+        )
+        .await?
+        {
+            Response::Ok(answer) => {
+                Ok(answer.into_login_token(&self.host, &self.client_id, now))
+            }
+            Response::Err(err) if err.error == "bad_refresh_token" => {
+                Err(LoginExpiredError(
+                    "The token can no longer be renewed, it expired or was \
+                     revoked"
+                        .to_string(),
+                )
+                .into())
+            }
+            Response::Err(err) => Err(format!(
+                "Unable to renew the token: {}",
+                describe(&err, &self.client_id)
+            )
+            .into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +387,30 @@ mod tests {
             Response::Err(OAuthError { error, .. })
                 if error == "authorization_pending"
         ));
+    }
+
+    #[test]
+    fn tokens_expire_a_bit_early() {
+        let token = LoginToken {
+            host: "github.com".to_string(),
+            client_id: "id".to_string(),
+            access_token: "a".to_string(),
+            expires_at: Some("2026-01-01T08:00:00Z".parse().expect("valid")),
+            refresh_token: None,
+            refresh_token_expires_at: None,
+        };
+        let at = |time: &str| time.parse::<Timestamp>().expect("valid");
+
+        assert!(!token.is_expired(at("2026-01-01T07:54:59Z")));
+        assert!(token.is_expired(at("2026-01-01T07:55:00Z")));
+        assert!(token.is_expired(at("2026-01-01T09:00:00Z")));
+        assert!(
+            !LoginToken {
+                expires_at: None,
+                ..token
+            }
+            .is_expired(at("2100-01-01T00:00:00Z"))
+        );
     }
 
     #[test]

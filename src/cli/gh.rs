@@ -110,7 +110,7 @@ fn target(ui: &Ui<'_>, config: &Config, args: &[OsString]) -> RepoId {
 /// Replace the process with `gh`, authenticated with the API token of the
 /// identity of the repository. Without any identity configured, `gh` runs
 /// as it is. Only returns on error.
-fn exec_gh(
+async fn exec_gh(
     ui: &Ui<'_>,
     config: &Config,
     args: &[OsString],
@@ -132,8 +132,8 @@ fn exec_gh(
         .identities
         .resolve(&repo_id)
         .expect("identities are configured, so there is a default one");
-    let secrets = Secrets::load(ui)?;
-    let token = secrets.api_token(&identity, host)?.ok_or_else(|| {
+    let mut secrets = Secrets::load(ui)?;
+    let token = secrets.api_token(&identity, host).await?.ok_or_else(|| {
         format!(
             "The identity of {} ({}) has no API token for {host}. Run \
              `command gh` to use the accounts of gh instead",
@@ -154,8 +154,8 @@ fn exec_gh(
 }
 
 /// Execute the `rt gh` command, with the arguments to give to `gh`.
-pub fn run(ui: &Ui<'_>, config: &Config, args: &[OsString]) -> i32 {
-    match exec_gh(ui, config, args) {
+pub async fn run(ui: &Ui<'_>, config: &Config, args: &[OsString]) -> i32 {
+    match exec_gh(ui, config, args).await {
         Ok(()) => 0,
         Err(err) => {
             ui.error(err);

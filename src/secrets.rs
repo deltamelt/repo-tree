@@ -9,12 +9,16 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use jiff::Timestamp;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::cli::credential::GITHUB_HOST;
 use crate::config::ResolvedIdentity;
 use crate::config::config_dir;
 use crate::forge::Forge;
+use crate::oauth::LoginExpiredError;
+use crate::oauth::LoginToken;
 use crate::oauth::TokenStore;
 use crate::ui::Ui;
 use crate::ui_warning;
@@ -162,18 +166,54 @@ impl Secrets {
         }
     }
 
+    /// Renew the login token `id` if it expired, storing the new tokens.
+    async fn renew(&mut self, id: &str) -> Result<(), Box<dyn Error>> {
+        let expired = |token: &LoginToken| token.is_expired(Timestamp::now());
+
+        if !self.logins.get(id).is_some_and(expired) {
+            return Ok(());
+        }
+
+        let mut locked = TokenStore::lock()?;
+        // Another rt process may have renewed it while waiting for the lock.
+        if let Some(token) = locked.store.get(id).filter(|t| expired(t)) {
+            let renewed = token.refresh().await.map_err(|err| {
+                if err.is::<LoginExpiredError>() {
+                    let host = if token.host == GITHUB_HOST {
+                        String::new()
+                    } else {
+                        format!(" --host {}", token.host)
+                    };
+                    format!(
+                        "{err}: log in again with `rt identity login \
+                         {id}{host}`"
+                    )
+                } else {
+                    format!("Unable to renew the token \"{id}\": {err}")
+                }
+            })?;
+            locked.store.insert(id, renewed);
+            locked.save()?;
+        }
+        self.logins = locked.into_store();
+
+        Ok(())
+    }
+
     /// Get the credentials Git should use for the host with the identity.
-    /// `None` when the identity has no Git token for the host.
-    pub fn git_credential<'secrets>(
-        &'secrets self,
+    /// `None` when the identity has no Git token for the host. An expired
+    /// login token is renewed.
+    pub async fn git_credential(
+        &mut self,
         identity: &ResolvedIdentity,
         host: &str,
         forge: Option<&Forge>,
-    ) -> Result<Option<GitCredential<'secrets>>, Box<dyn Error>> {
+    ) -> Result<Option<GitCredential<'_>>, Box<dyn Error>> {
         let Some(id) = identity.tokens.get(host).and_then(|t| t.git.as_ref())
         else {
             return Ok(None);
         };
+        self.renew(id).await?;
         let secret = self.get(id, host)?;
         let username = match secret.username {
             Some(username) => username,
@@ -192,16 +232,18 @@ impl Secrets {
     }
 
     /// Get the token to access the API of the forge of the host with the
-    /// identity. `None` when the identity has no API token for the host.
-    pub fn api_token<'secrets>(
-        &'secrets self,
+    /// identity. `None` when the identity has no API token for the host. An
+    /// expired login token is renewed.
+    pub async fn api_token(
+        &mut self,
         identity: &ResolvedIdentity,
         host: &str,
-    ) -> Result<Option<&'secrets str>, Box<dyn Error>> {
+    ) -> Result<Option<&str>, Box<dyn Error>> {
         let Some(id) = identity.tokens.get(host).and_then(|t| t.api.as_ref())
         else {
             return Ok(None);
         };
+        self.renew(id).await?;
 
         Ok(Some(self.get(id, host)?.token))
     }
@@ -213,7 +255,6 @@ mod tests {
     use crate::config::Signing;
     use crate::config::SigningMode;
     use crate::config::Tokens;
-    use crate::oauth::LoginToken;
 
     /// Parse the secrets used by the tests.
     fn secrets() -> Secrets {
@@ -264,15 +305,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn forge_default_username() {
-        let secrets = secrets();
+    #[tokio::test]
+    async fn forge_default_username() {
+        let mut secrets = secrets();
         let credential = secrets
             .git_credential(
                 &identity("github.com", "github"),
                 "github.com",
                 Some(&Forge::GitHub),
             )
+            .await
             .expect("secret exists");
 
         assert_eq!(
@@ -284,15 +326,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn explicit_username() {
-        let secrets = secrets();
+    #[tokio::test]
+    async fn explicit_username() {
+        let mut secrets = secrets();
         let credential = secrets
             .git_credential(
                 &identity("codeberg.org", "forgejo"),
                 "codeberg.org",
                 Some(&Forge::Forgejo),
             )
+            .await
             .expect("secret exists");
 
         assert_eq!(
@@ -304,40 +347,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn token_only_for_its_host() {
-        let secrets = secrets();
+    #[tokio::test]
+    async fn token_only_for_its_host() {
+        let mut secrets = secrets();
         let credential = secrets
             .git_credential(
                 &identity("github.com", "github"),
                 "gitlab.com",
                 Some(&Forge::GitLab),
             )
+            .await
             .expect("no secret needed");
 
         assert_eq!(credential, None);
     }
 
-    #[test]
-    fn missing_username() {
-        let secrets = secrets();
-        let result = secrets.git_credential(
-            &identity("git.example.com", "anonymous"),
-            "git.example.com",
-            None,
-        );
+    #[tokio::test]
+    async fn missing_username() {
+        let mut secrets = secrets();
+        let result = secrets
+            .git_credential(
+                &identity("git.example.com", "anonymous"),
+                "git.example.com",
+                None,
+            )
+            .await;
 
         assert!(result.is_err());
     }
 
-    #[test]
-    fn missing_secret() {
-        let secrets = secrets();
-        let result = secrets.git_credential(
-            &identity("github.com", "unknown"),
-            "github.com",
-            Some(&Forge::GitHub),
-        );
+    #[tokio::test]
+    async fn missing_secret() {
+        let mut secrets = secrets();
+        let result = secrets
+            .git_credential(
+                &identity("github.com", "unknown"),
+                "github.com",
+                Some(&Forge::GitHub),
+            )
+            .await;
 
         assert!(
             result
@@ -346,9 +394,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn api_token() {
-        let secrets = secrets();
+    #[tokio::test]
+    async fn api_token() {
+        let mut secrets = secrets();
         let mut identity = identity("github.com", "unknown");
         identity
             .tokens
@@ -359,26 +407,29 @@ mod tests {
         assert_eq!(
             secrets
                 .api_token(&identity, "github.com")
+                .await
                 .expect("secret exists"),
             Some("github-token")
         );
         assert_eq!(
             secrets
                 .api_token(&identity, "gitlab.com")
+                .await
                 .expect("no secret needed"),
             None
         );
     }
 
-    #[test]
-    fn login_token() {
-        let secrets = secrets();
+    #[tokio::test]
+    async fn login_token() {
+        let mut secrets = secrets();
         let credential = secrets
             .git_credential(
                 &identity("github.com", "login"),
                 "github.com",
                 Some(&Forge::GitHub),
             )
+            .await
             .expect("token exists");
 
         assert_eq!(
@@ -390,14 +441,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn login_token_only_for_its_host() {
-        let secrets = secrets();
-        let result = secrets.git_credential(
-            &identity("gitlab.com", "login"),
-            "gitlab.com",
-            Some(&Forge::GitLab),
-        );
+    #[tokio::test]
+    async fn login_token_only_for_its_host() {
+        let mut secrets = secrets();
+        let result = secrets
+            .git_credential(
+                &identity("gitlab.com", "login"),
+                "gitlab.com",
+                Some(&Forge::GitLab),
+            )
+            .await;
 
         assert!(
             result
@@ -406,8 +459,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn token_in_both_files_is_refused() {
+    #[tokio::test]
+    async fn token_in_both_files_is_refused() {
         let mut secrets = secrets();
         secrets.logins.insert(
             "github",
@@ -421,6 +474,7 @@ mod tests {
                     "github.com",
                     Some(&Forge::GitHub),
                 )
+                .await
                 .is_err()
         );
     }

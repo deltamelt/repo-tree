@@ -101,6 +101,9 @@ None
   OAuth device flow, and stores the token for the identities to use like a
   token of `secrets.toml`. `host.<host>.oauth_client_id` sets the OAuth app
   of a GitHub Enterprise host.
+- **identity**: The tokens of `rt identity login` expire after 8 hours.
+  `rt credential` and `rt gh` renew an expired one before using it, until its
+  refresh token expires after 6 months: then `rt` asks to log in again.
 - **utils**: The generated shell utils run `gh` through `rt gh`.
 
 ### Fixed bugs

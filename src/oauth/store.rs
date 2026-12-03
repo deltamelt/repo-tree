@@ -128,6 +128,11 @@ impl TokenStore {
 }
 
 impl LockedTokenStore {
+    /// Unlock the store.
+    pub fn into_store(self) -> TokenStore {
+        self.store
+    }
+
     /// Write the store, only readable by the user, replacing the file
     /// atomically.
     pub fn save(&self) -> Result<(), Box<dyn Error>> {
