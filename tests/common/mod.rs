@@ -9,9 +9,15 @@
 #![expect(dead_code)]
 
 use std::fs;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
+use std::io::Write;
+use std::net::TcpListener;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tempfile::TempDir;
@@ -34,6 +40,8 @@ pub struct Env {
     pub config_home: PathBuf,
     /// Value of `XDG_CACHE_HOME`.
     pub cache_home: PathBuf,
+    /// Value of `XDG_STATE_HOME`.
+    pub state_home: PathBuf,
     /// Root of the repo-tree.
     pub root: PathBuf,
     /// Directory containing the bare remote repositories.
@@ -67,6 +75,7 @@ impl Env {
             home: base.join("home"),
             config_home: base.join("config"),
             cache_home: base.join("cache"),
+            state_home: base.join("state"),
             root: base.join("tree"),
             remotes: base.join("remotes"),
             bin: base.join("bin"),
@@ -134,6 +143,11 @@ impl Env {
         self.config_home.join("repo-tree/config.toml")
     }
 
+    /// Path of the file of the tokens obtained by `rt identity login`.
+    pub fn tokens_file(&self) -> PathBuf {
+        self.state_home.join("repo-tree/tokens.toml")
+    }
+
     /// Path of the rt cache file.
     pub fn cache_file(&self) -> PathBuf {
         self.cache_home.join("repo-tree/repo-tree.toml")
@@ -152,6 +166,7 @@ impl Env {
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", &self.config_home)
             .env("XDG_CACHE_HOME", &self.cache_home)
+            .env("XDG_STATE_HOME", &self.state_home)
             .env("GIT_CONFIG_GLOBAL", &self.git_config)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_SSH_COMMAND", self.bin.join("fake-ssh"))
@@ -374,4 +389,107 @@ pub fn sorted_lines(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     lines.sort();
     lines
+}
+
+/// Accept a connection, failing after [`TIMEOUT`] so that a test expecting
+/// more requests than rt sends fails instead of hanging.
+fn accept(listener: &TcpListener) -> std::net::TcpStream {
+    listener
+        .set_nonblocking(true)
+        .expect("cannot make the listener non blocking");
+    let start = std::time::Instant::now();
+
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream
+                    .set_nonblocking(false)
+                    .expect("cannot make the connection blocking");
+                return stream;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(start.elapsed() < TIMEOUT, "no request received");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => panic!("cannot accept a request: {err}"),
+        }
+    }
+}
+
+/// Fake OAuth server, answering the requests in order with JSON bodies.
+pub struct OAuthServer {
+    /// Base URL of the server, for `RT_OAUTH_URL`.
+    pub url: String,
+    /// Thread answering the requests, giving each request as its path and
+    /// body.
+    thread: JoinHandle<Vec<String>>,
+}
+
+impl OAuthServer {
+    /// Start a server giving the `answers` to the requests, one per
+    /// connection.
+    pub fn start(answers: &[&str]) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("cannot listen");
+        let url = format!(
+            "http://{}",
+            listener.local_addr().expect("cannot get the address")
+        );
+        let answers: Vec<String> =
+            answers.iter().map(ToString::to_string).collect();
+
+        let thread = std::thread::spawn(move || {
+            answers
+                .iter()
+                .map(|answer| {
+                    let stream = accept(&listener);
+                    let mut reader = BufReader::new(&stream);
+                    let mut request_line = String::new();
+                    reader
+                        .read_line(&mut request_line)
+                        .expect("cannot read the request");
+                    let mut length = 0;
+                    loop {
+                        let mut header = String::new();
+                        reader
+                            .read_line(&mut header)
+                            .expect("cannot read the headers");
+                        let header = header.trim_end();
+                        if header.is_empty() {
+                            break;
+                        }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            length = value.trim().parse().expect("length");
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).expect("cannot read body");
+
+                    write!(
+                        &stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: \
+                         application/json\r\nContent-Length: \
+                         {}\r\nConnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .expect("cannot answer");
+
+                    let path = request_line
+                        .split(' ')
+                        .nth(1)
+                        .expect("request with a path")
+                        .to_string();
+                    format!("{path} {}", String::from_utf8_lossy(&body))
+                })
+                .collect()
+        });
+
+        Self { url, thread }
+    }
+
+    /// Wait for all the answers to be given, and get the requests.
+    pub fn requests(self) -> Vec<String> {
+        self.thread.join().expect("the server failed")
+    }
 }

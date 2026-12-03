@@ -1,6 +1,7 @@
 //! Secrets used to authenticate to the forges. They are stored apart from
 //! the configuration, in `secrets.toml` next to `config.toml`, so that the
-//! configuration can be shared and the secrets protected on their own.
+//! configuration can be shared and the secrets protected on their own. The
+//! tokens obtained with `rt identity login` are used the same way.
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Debug;
@@ -14,6 +15,7 @@ use thiserror::Error;
 use crate::config::ResolvedIdentity;
 use crate::config::config_dir;
 use crate::forge::Forge;
+use crate::oauth::TokenStore;
 use crate::ui::Ui;
 use crate::ui_warning;
 
@@ -62,10 +64,24 @@ impl Debug for GitCredential<'_> {
     }
 }
 
+/// A token found from its identifier, in the secrets file or among the
+/// tokens obtained by logging in.
+#[derive(Clone, Copy)]
+struct Token<'secrets> {
+    /// Username to authenticate with, if not the default one of the forge.
+    username: Option<&'secrets str>,
+    /// The token.
+    token: &'secrets str,
+}
+
 /// The secrets, by identifier.
-#[derive(Deserialize, Default)]
-#[serde(transparent)]
-pub struct Secrets(BTreeMap<String, Secret>);
+#[derive(Default)]
+pub struct Secrets {
+    /// Secrets of the secrets file.
+    file: BTreeMap<String, Secret>,
+    /// Tokens obtained by logging in.
+    logins: TokenStore,
+}
 
 impl Secrets {
     /// Path to the secrets file.
@@ -77,33 +93,73 @@ impl Secrets {
     pub fn load(ui: &Ui<'_>) -> Result<Self, Box<dyn Error>> {
         let path = Self::path()?;
 
-        if !path.is_file() {
-            return Ok(Self::default());
-        }
+        let file = if path.is_file() {
+            let mode = fs::metadata(&path)?.permissions().mode();
+            if mode & 0o077 != 0 {
+                ui_warning!(
+                    ui,
+                    "{} can be accessed by other users, restrict it with \
+                     chmod 600",
+                    path.display()
+                );
+            }
 
-        let mode = fs::metadata(&path)?.permissions().mode();
-        if mode & 0o077 != 0 {
-            ui_warning!(
-                ui,
-                "{} can be accessed by other users, restrict it with chmod 600",
-                path.display()
-            );
-        }
+            toml::from_str(&fs::read_to_string(&path)?).map_err(|err| {
+                format!("Unable to parse {}: {err}", path.display())
+            })?
+        } else {
+            BTreeMap::new()
+        };
 
-        toml::from_str(&fs::read_to_string(&path)?).map_err(|err| {
-            format!("Unable to parse {}: {err}", path.display()).into()
+        Ok(Self {
+            file,
+            logins: TokenStore::load()?,
         })
     }
 
-    /// Get a secret from its identifier.
-    fn get(&self, id: &str) -> Result<&Secret, Box<dyn Error>> {
-        self.0.get(id).ok_or_else(|| {
-            let path = Self::path()
-                .map_or("the secrets file".to_string(), |p| {
-                    p.display().to_string()
-                });
-            MissingSecretError(id.to_string(), path).into()
-        })
+    /// Whether the secrets file defines the secret.
+    pub fn in_file(&self, id: &str) -> bool {
+        self.file.contains_key(id)
+    }
+
+    /// Get the token to use for the host from its identifier.
+    fn get(&self, id: &str, host: &str) -> Result<Token<'_>, Box<dyn Error>> {
+        /// Display a path, or what it is when it is unknown.
+        fn display(
+            path: Result<PathBuf, Box<dyn Error>>,
+            what: &str,
+        ) -> String {
+            path.map_or(what.to_string(), |p| p.display().to_string())
+        }
+
+        match (self.file.get(id), self.logins.get(id)) {
+            (Some(_), Some(_)) => Err(format!(
+                "The token \"{id}\" is both in {} and {}, rename the one of \
+                 the secrets file",
+                display(Self::path(), "the secrets file"),
+                display(TokenStore::path(), "the tokens of rt identity login"),
+            )
+            .into()),
+            (Some(secret), None) => Ok(Token {
+                username: secret.username.as_deref(),
+                token: &secret.token,
+            }),
+            (None, Some(login)) if login.host == host => Ok(Token {
+                username: None,
+                token: &login.access_token,
+            }),
+            (None, Some(login)) => Err(format!(
+                "The token \"{id}\" was obtained from {}, it cannot be used \
+                 for {host}",
+                login.host
+            )
+            .into()),
+            (None, None) => Err(MissingSecretError(
+                id.to_string(),
+                display(Self::path(), "the secrets file"),
+            )
+            .into()),
+        }
     }
 
     /// Get the credentials Git should use for the host with the identity.
@@ -118,9 +174,9 @@ impl Secrets {
         else {
             return Ok(None);
         };
-        let secret = self.get(id)?;
-        let username = match &secret.username {
-            Some(username) => username.as_str(),
+        let secret = self.get(id, host)?;
+        let username = match secret.username {
+            Some(username) => username,
             None => forge.and_then(Forge::token_username).ok_or_else(|| {
                 format!(
                     "The secret \"{id}\" needs a username: the forge of \
@@ -131,7 +187,7 @@ impl Secrets {
 
         Ok(Some(GitCredential {
             username,
-            password: &secret.token,
+            password: secret.token,
         }))
     }
 
@@ -147,7 +203,7 @@ impl Secrets {
             return Ok(None);
         };
 
-        Ok(Some(&self.get(id)?.token))
+        Ok(Some(self.get(id, host)?.token))
     }
 }
 
@@ -157,10 +213,23 @@ mod tests {
     use crate::config::Signing;
     use crate::config::SigningMode;
     use crate::config::Tokens;
+    use crate::oauth::LoginToken;
 
     /// Parse the secrets used by the tests.
     fn secrets() -> Secrets {
-        toml::from_str(
+        let mut logins = TokenStore::default();
+        logins.insert(
+            "login",
+            LoginToken {
+                host: "github.com".to_string(),
+                client_id: "id".to_string(),
+                access_token: "login-token".to_string(),
+                expires_at: None,
+                refresh_token: None,
+                refresh_token_expires_at: None,
+            },
+        );
+        let file = toml::from_str(
             r#"
             [github]
             token = "github-token"
@@ -173,7 +242,9 @@ mod tests {
             token = "anonymous-token"
             "#,
         )
-        .expect("valid secrets")
+        .expect("valid secrets");
+
+        Secrets { file, logins }
     }
 
     /// Build an identity using the given Git token for the host.
@@ -300,9 +371,65 @@ mod tests {
     }
 
     #[test]
+    fn login_token() {
+        let secrets = secrets();
+        let credential = secrets
+            .git_credential(
+                &identity("github.com", "login"),
+                "github.com",
+                Some(&Forge::GitHub),
+            )
+            .expect("token exists");
+
+        assert_eq!(
+            credential,
+            Some(GitCredential {
+                username: "x-access-token",
+                password: "login-token",
+            })
+        );
+    }
+
+    #[test]
+    fn login_token_only_for_its_host() {
+        let secrets = secrets();
+        let result = secrets.git_credential(
+            &identity("gitlab.com", "login"),
+            "gitlab.com",
+            Some(&Forge::GitLab),
+        );
+
+        assert!(
+            result
+                .err()
+                .is_some_and(|err| err.to_string().contains("github.com"))
+        );
+    }
+
+    #[test]
+    fn token_in_both_files_is_refused() {
+        let mut secrets = secrets();
+        secrets.logins.insert(
+            "github",
+            secrets.logins.get("login").expect("login exists").clone(),
+        );
+
+        assert!(
+            secrets
+                .git_credential(
+                    &identity("github.com", "github"),
+                    "github.com",
+                    Some(&Forge::GitHub),
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
     fn token_is_not_printed() {
         assert!(
-            !format!("{:?}", secrets().get("github")).contains("github-token")
+            !format!("{:?}", secrets().file.get("github"))
+                .contains("github-token")
         );
     }
 }
