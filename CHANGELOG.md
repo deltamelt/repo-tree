@@ -104,6 +104,9 @@ None
 - **identity**: The tokens of `rt identity login` expire after 8 hours.
   `rt credential` and `rt gh` renew an expired one before using it, until its
   refresh token expires after 6 months: then `rt` asks to log in again.
+- **identity**: When Git rejects a token, `rt credential` tells which one,
+  and for a token of `rt identity login`, how to log in again or have an
+  organization approve the rt OAuth app.
 - **utils**: The generated shell utils run `gh` through `rt gh`.
 
 ### Fixed bugs
