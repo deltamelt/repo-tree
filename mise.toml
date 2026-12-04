@@ -1,5 +1,5 @@
 [tools]
-jj = "0.47.1"
+jj = "0.48.0"
 node = "latest"
 prettier = "latest"
 uv = "latest"
