@@ -107,21 +107,42 @@ fn get_ignores_other_protocols_and_hosts() {
     }
 }
 
-#[test]
-fn store_and_erase_do_nothing() {
-    let env = env_with_secrets(0o600);
-    let request =
-        "protocol=https\nhost=example.test\nusername=me\npassword=x\n\n";
+/// Run `rt credential <operation>` for the default identity.
+fn report(env: &Env, operation: &str) -> assert_cmd::assert::Assert {
+    env.rt()
+        .args(["credential", operation])
+        .write_stdin(
+            "protocol=https\nhost=example.test\nusername=me\npassword=x\n\n",
+        )
+        .assert()
+        .success()
+}
 
-    for operation in ["store", "erase"] {
-        let assert = env
-            .rt()
-            .args(["credential", operation])
-            .write_stdin(request)
-            .assert()
-            .success();
-        assert_eq!(stdout(&assert), "", "{operation}");
-    }
+#[test]
+fn store_does_nothing() {
+    let env = env_with_secrets(0o600);
+
+    let assert = report(&env, "store");
+
+    assert_eq!(stdout(&assert), "");
+    assert_eq!(stderr(&assert), "");
+}
+
+#[test]
+fn erase_tells_which_secret_was_rejected() {
+    let env = env_with_secrets(0o600);
+
+    let assert = report(&env, "erase");
+
+    assert_eq!(stdout(&assert), "");
+    assert!(
+        stderr(&assert).contains(&format!(
+            "example.test rejected the token \"personal\" of {}",
+            env.config_home.join("repo-tree/secrets.toml").display()
+        )),
+        "{}",
+        stderr(&assert)
+    );
 }
 
 #[test]

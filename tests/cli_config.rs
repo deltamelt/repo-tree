@@ -106,3 +106,25 @@ fn partial_repository_table_is_accepted() {
 
     env.rt().arg("list").assert().success();
 }
+
+#[test]
+fn ignore_pattern_within_the_tree_is_reported() {
+    let env = Env::new();
+    env.write_raw_config(&format!(
+        "root = '{root}'\n\n[repository]\nextend_ignore = \
+         ['{root}/agent/**']\n",
+        root = env.root.display()
+    ));
+
+    let assert = env.rt().arg("list").assert().success();
+
+    assert!(
+        stderr(&assert).contains(&format!(
+            "The ignore pattern \"{}/agent/**\" only matches repositories \
+             within the repo tree",
+            env.root.display()
+        )),
+        "{}",
+        stderr(&assert)
+    );
+}

@@ -29,13 +29,15 @@ use crate::ui_error;
 use crate::ui_hint;
 use crate::ui_warning;
 
-/// Search recursively repositories in a directory.
+/// Search recursively repositories in a directory. Set `unloadable` when a
+/// repository cannot be loaded.
 fn search_dir(
     ui: &Ui<'_>,
     config: &Config,
     tree_space_kind: &TreeSpaceKind,
     repositories: &mut Vec<Repository>,
     empty_dirs: &mut Vec<PathBuf>,
+    unloadable: &mut bool,
     dir: &Path,
 ) {
     if !dir.is_dir() {
@@ -84,16 +86,20 @@ fn search_dir(
                     tree_space_kind,
                     repositories,
                     empty_dirs,
+                    unloadable,
                     &root,
                 );
             }
             // A repository which cannot be loaded is not to be explored as a
             // directory of the tree.
-            Err(err) => ui_error!(
-                ui,
-                "Unable to load the repository {}: {err}",
-                root.display()
-            ),
+            Err(err) => {
+                *unloadable = true;
+                ui_error!(
+                    ui,
+                    "Unable to load the repository {}: {err}",
+                    root.display()
+                );
+            }
         }
     }
 
@@ -102,10 +108,26 @@ fn search_dir(
     }
 }
 
+/// Whether loading the repo tree may change the repositories and the cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadMode {
+    /// Keep the repositories in line with the configuration: forget the
+    /// workspaces whose directory was deleted, set the identities and write
+    /// the cache.
+    Update,
+    /// Change nothing, for the commands only telling what they would do.
+    ReadOnly,
+}
+
 /// Search repositories in the repo tree.
-fn search(ui: &Ui<'_>, config: &Config) -> (Vec<Repository>, Vec<PathBuf>) {
+fn search(
+    ui: &Ui<'_>,
+    config: &Config,
+    mode: LoadMode,
+) -> (Vec<Repository>, Vec<PathBuf>) {
     let mut repositories = Vec::new();
     let mut empty_dirs = Vec::new();
+    let mut unloadable = false;
 
     let entries = match config.root.read_dir() {
         Ok(entries) => entries,
@@ -133,6 +155,7 @@ fn search(ui: &Ui<'_>, config: &Config) -> (Vec<Repository>, Vec<PathBuf>) {
                 &tree_space.kind(),
                 &mut repositories,
                 &mut empty_dirs,
+                &mut unloadable,
                 &dir_path,
             );
         } else {
@@ -154,13 +177,27 @@ fn search(ui: &Ui<'_>, config: &Config) -> (Vec<Repository>, Vec<PathBuf>) {
             &tree_space.kind(),
             &mut repositories,
             &mut empty_dirs,
+            &mut unloadable,
             &dir_path,
         );
     }
 
-    for repository in &mut repositories {
-        forget_missing_workspaces(ui, config, repository);
-        apply_identity(ui, config, repository);
+    if mode == LoadMode::Update {
+        // A workspace moved without telling the version control system
+        // cannot be loaded anymore: it would be forgotten while it is still
+        // there.
+        if unloadable {
+            ui.hint(
+                "The missing workspaces are not forgotten while some \
+                 repositories cannot be loaded",
+            );
+        }
+        for repository in &mut repositories {
+            if !unloadable {
+                forget_missing_workspaces(ui, config, repository);
+            }
+            apply_identity(ui, config, repository);
+        }
     }
 
     (repositories, empty_dirs)
@@ -275,7 +312,13 @@ impl RepoTree {
         config: &Config,
         refresh_cache: bool,
     ) -> Self {
-        Self::load_silent_with_empty_dirs(ui, config, refresh_cache).0
+        Self::load_silent_with_empty_dirs(
+            ui,
+            config,
+            refresh_cache,
+            LoadMode::Update,
+        )
+        .0
     }
 
     /// Load all the repositories present in the repo tree with a list of
@@ -287,6 +330,7 @@ impl RepoTree {
         ui: &Ui<'_>,
         config: &Config,
         refresh_cache: bool,
+        mode: LoadMode,
     ) -> (Self, Option<Vec<PathBuf>>) {
         if !refresh_cache {
             match Self::from_cache() {
@@ -296,7 +340,9 @@ impl RepoTree {
                         let config_file = track_config();
 
                         // The identities may have changed.
-                        if repo_tree.config != config_file {
+                        if mode == LoadMode::Update
+                            && repo_tree.config != config_file
+                        {
                             repo_tree.apply_identities(ui, config);
                             repo_tree.config = config_file;
                             repo_tree.save_or_report(ui);
@@ -311,6 +357,17 @@ impl RepoTree {
                     ui_error!(ui, "Failure to load the cache: {err}");
                 }
             }
+        }
+
+        if mode == LoadMode::ReadOnly {
+            let (repositories, empty_dirs) = search(ui, config, mode);
+            return (
+                Self {
+                    config: None,
+                    repositories,
+                },
+                Some(empty_dirs),
+            );
         }
 
         let (repo_tree, empty_dirs, result) = Self::search_and_save(ui, config);
@@ -331,7 +388,7 @@ impl RepoTree {
         ui.hint("Refreshing repositories cache...");
 
         let config_file = track_config();
-        let (repositories, empty_dirs) = search(ui, config);
+        let (repositories, empty_dirs) = search(ui, config, LoadMode::Update);
         let repo_tree = Self {
             config: config_file,
             repositories,
@@ -356,8 +413,25 @@ impl RepoTree {
     /// Print a warning message if empty directories outside any repository are
     /// found in the repo tree.
     pub fn load(ui: &Ui<'_>, config: &Config, refresh_cache: bool) -> Self {
+        Self::load_with_mode(ui, config, refresh_cache, LoadMode::Update)
+    }
+
+    /// Load the repo tree as `load()` does, without changing the
+    /// repositories nor the cache.
+    pub fn load_read_only(ui: &Ui<'_>, config: &Config) -> Self {
+        Self::load_with_mode(ui, config, false, LoadMode::ReadOnly)
+    }
+
+    /// Load the repo tree in the given mode, warning about the empty
+    /// directories found in the repo tree.
+    fn load_with_mode(
+        ui: &Ui<'_>,
+        config: &Config,
+        refresh_cache: bool,
+        mode: LoadMode,
+    ) -> Self {
         let (repositories, empty_dirs) =
-            Self::load_silent_with_empty_dirs(ui, config, refresh_cache);
+            Self::load_silent_with_empty_dirs(ui, config, refresh_cache, mode);
 
         if let Some(empty_dirs) = empty_dirs {
             warn_empty_dirs(ui, empty_dirs);
@@ -582,7 +656,7 @@ mod tests {
 
         /// Search the repositories of the tree.
         fn search(&self) -> (Vec<Repository>, Vec<PathBuf>) {
-            search(&Ui::new(&self.config), &self.config)
+            search(&Ui::new(&self.config), &self.config, LoadMode::Update)
         }
     }
 

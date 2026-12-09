@@ -193,4 +193,12 @@ impl VcsRepository for GitVcs<'_> {
     ) -> Result<(), Box<dyn Error>> {
         config::apply(&self.get_repository()?, changes)
     }
+
+    fn move_workspaces(
+        &self,
+        moves: &[(PathBuf, PathBuf)],
+    ) -> Result<(), Box<dyn Error>> {
+        // Worktrees are not supported, a repository is a single directory.
+        super::rename_dirs(moves).1
+    }
 }

@@ -64,6 +64,11 @@ None
   tags, and locally deleted tags pending some action.
 - Add new command `rt workspace add` and `rt workspace rm` to manage our
   repositories workspace in the different workspace tree-space.
+- **cli**: The help is colored, as the help of cargo: headers, commands and
+  options stand out.
+- **resolve**: A repository with several workspaces resolves to its main
+  workspace, with a warning listing the tree-spaces of the other ones, which
+  `--tree` selects.
 - **identity**: Configure the identities to use in the repositories: a
   `default` identity and identities overriding part of it for a host, a
   directory of a host or a single repository.
@@ -72,6 +77,8 @@ None
 - **identity**: `rt identity apply` writes the identity in the Jujutsu and Git
   configuration of a repository, or of all of them with `--all`, and
   `rt identity show` lists the differences.
+- **identity**: `rt identity apply --dry-run` prints the changes the
+  repositories need without writing them.
 - **clone**: `rt clone` sets the identity of the cloned repository. Jujutsu
   repositories get it for the clone itself, so that the first working-copy
   commit already has the right author.
@@ -90,6 +97,18 @@ None
   `github.com`.
 - **gh**: `rt gh` runs the GitHub CLI with the API token of the identity of the
   repository it works on.
+- **identity**: `rt identity login` logs in to GitHub in the browser, with the
+  OAuth device flow, and stores the token for the identities to use like a
+  token of `secrets.toml`. `host.<host>.oauth_client_id` sets the OAuth app
+  of a GitHub Enterprise host.
+- **identity**: The tokens of `rt identity login` expire after 8 hours.
+  `rt credential` and `rt gh` renew an expired one before using it, until its
+  refresh token expires after 6 months: then `rt` asks to log in again.
+- **identity**: When Git rejects a token, `rt credential` tells which one,
+  and for a token of `rt identity login`, how to log in again or have an
+  organization approve the rt OAuth app.
+- **identity**: `oauth_client_id` can be the client ID of a GitHub App, whose
+  tokens have the permissions of the app.
 - **utils**: The generated shell utils run `gh` through `rt gh`.
 
 ### Fixed bugs
@@ -122,7 +141,9 @@ None
   only workspace of a repository.
 - **workspace**: When refreshing the repositories cache, forget, with a
   warning, the Jujutsu workspaces which directory has been deleted, so that
-  `rt` and `jj` agree on the list of workspaces.
+  `rt` and `jj` agree on the list of workspaces. Nothing is forgotten while a
+  repository of the tree cannot be loaded, which is what a workspace moved by
+  hand looks like.
 - **completion**: The completion of the `todo` shell function completes the
   `rt todo` arguments instead of the `rt git status` ones.
 - **rm**, **workspace**: The help of `--force` tells that it skips the
@@ -140,8 +161,9 @@ None
   displayed without them instead of making `rt tree` crash.
 - **list**, **todo**: The `--host local` filter, suggested by the help, now
   selects the repositories without remote. It matched nothing.
-- **resolve**: Resolving a repository with several workspaces no longer
-  crashes when the tree-space selected with fzf is unknown.
+- **resolve**: The fzf preview shows the state of the workspace of the
+  tree-space given with `--tree` or `--kind`, instead of the main one, without
+  the warnings of `rt resolve`.
 - **resolve-url**: Return the main workspace of the repository, or the one of
   the tree-space given with `--tree`, instead of the last workspace found. Exit
   with code 2 when nothing matches, as `rt resolve` does.
@@ -158,6 +180,16 @@ None
   names the paths when a repository cannot be moved. Agent workspaces are no
   longer reported as misplaced, `rt clean` was trying to move them onto their
   main repository.
+- **clean**: `rt clean --dry-run` no longer changes the repositories: the
+  refresh of the cache it does forgot the workspaces whose directory was
+  deleted and set the identities.
+- **config**: Warn about the `repository.ignore` and
+  `repository.extend_ignore` patterns which can only match within the repo
+  tree. Repositories within the repo tree cannot be ignored, such patterns
+  were silently without effect.
+- **clean**: Moving a Jujutsu repository or one of its workspaces keeps them
+  linked together. The workspaces lost their repository, and the next refresh
+  of the cache forgot them as their recorded directory no longer existed.
 - **cache**: The cache is now located in `XDG_CACHE_HOME` when it is set, and
   is written atomically so that a concurrent `rt` never reads a partial cache.
   The first run no longer reports an error about the missing cache.
