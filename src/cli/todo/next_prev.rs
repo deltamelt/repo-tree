@@ -89,7 +89,7 @@ pub async fn run(
             continue;
         }
         ui.clear_and_print_current_line(&repository.id.name);
-        let workspace = repository.get_main_workspace(ui);
+        let workspace = repository.get_main_workspace();
         if let Some(repo_state) =
             match &repository.get_vcs_repo(workspace).get_repo_state() {
                 Ok(v) => Some(v),

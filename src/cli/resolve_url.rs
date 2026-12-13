@@ -32,7 +32,6 @@ pub struct ResolveUrlArgs {
 /// Get the map associating remote URL to the repository present in the repo
 /// tree.
 fn get_candidates<'repo_tree>(
-    ui: &Ui<'_>,
     repo_tree: &'repo_tree RepoTree,
     maybe_tree_space: Option<&TreeSpace>,
 ) -> BTreeMap<&'repo_tree String, &'repo_tree PathBuf> {
@@ -40,12 +39,12 @@ fn get_candidates<'repo_tree>(
         .repo_iter()
         .filter_map(|repository| {
             let url = &repository.id.remote.as_ref()?.url;
-            let workspace = match maybe_tree_space {
-                Some(tree_space) => {
-                    repository.get_tree_workspace(ui, tree_space)?
-                }
-                None => repository.get_main_workspace(ui),
-            };
+            let workspace = repository.get_main_workspace();
+            if let Some(tree_space) = maybe_tree_space
+                && workspace.tree_space() != Some(tree_space)
+            {
+                return None;
+            }
             Some((url, workspace.path()))
         })
         .collect()
@@ -54,7 +53,7 @@ fn get_candidates<'repo_tree>(
 /// Execute the `rt resolve-url` command.
 pub fn run(ui: &Ui<'_>, config: &Config, args: &ResolveUrlArgs) -> i32 {
     let repo_tree = RepoTree::load(ui, config, args.refresh_cache);
-    let candidates = get_candidates(ui, &repo_tree, args.tree.as_ref());
+    let candidates = get_candidates(&repo_tree, args.tree.as_ref());
     if let Some(repo) = candidates.get(&args.repo_id) {
         println!("{}", repo.display());
         return 0;
@@ -108,7 +107,7 @@ fn resolve_completer(current: &std::ffi::OsStr) -> Vec<CompletionCandidate> {
     let ui = Ui::new(&config);
 
     let repo_tree = RepoTree::load_silent(&ui, &config, false);
-    let candidates = get_candidates(&ui, &repo_tree, None);
+    let candidates = get_candidates(&repo_tree, None);
     let fuzzy_matcher = SkimMatcherV2::default();
 
     candidates

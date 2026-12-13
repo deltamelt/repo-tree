@@ -16,7 +16,6 @@ use crate::error::NoRepositoryError;
 use crate::repo_id::ExpectedTreeStrategy;
 use crate::repo_id::RepoId;
 use crate::tree_space::TreeSpace;
-use crate::tree_space::TreeSpaceKind;
 use crate::ui::Ui;
 use crate::ui_warning;
 use crate::utils::get_last_modified;
@@ -54,55 +53,54 @@ impl TrackedFile {
     }
 }
 
-/// A repository workspace.
+/// A workspace of a repository: one of the directories where its files are
+/// checked out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum Workspace {
-    /// Workspace located within a known tree-space.
-    Tree(TreeSpace, PathBuf),
-    /// Workspace located outside a known tree-space.
-    Other(PathBuf),
+pub struct Workspace {
+    /// Path to the root of the workspace.
+    path: PathBuf,
+    /// Tree-space the workspace is located in, `None` when it is outside of
+    /// the tree-spaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tree_space: Option<TreeSpace>,
+    /// Name of the workspace, `None` for the main workspace of the
+    /// repository, which holds the files of the version control system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 impl Workspace {
-    /// Create a new Workspace.
-    fn new(maybe_tree_space: Option<TreeSpace>, path: &Path) -> Self {
-        match maybe_tree_space {
-            Some(tree_space) => Self::Tree(tree_space, path.to_path_buf()),
-            None => Self::Other(path.to_path_buf()),
+    /// Create a new workspace.
+    pub fn new(
+        tree_space: Option<TreeSpace>,
+        path: PathBuf,
+        name: Option<String>,
+    ) -> Self {
+        Self {
+            path,
+            tree_space,
+            name,
         }
     }
 
-    /// Is the workspace located within a known tree-space?
-    fn is_tree_workspace(&self, tree_space: &TreeSpace) -> bool {
-        match self {
-            Self::Tree(t, _) => t == tree_space,
-            Self::Other(_) => false,
-        }
+    /// Is the workspace the main workspace of its repository?
+    pub fn is_main(&self) -> bool {
+        self.name.is_none()
     }
 
-    /// Is the workspace located within a main kind tree-space?
-    fn is_main_workspace(&self) -> bool {
-        match self {
-            Self::Tree(tree_space, _) => {
-                matches!(tree_space.kind(), TreeSpaceKind::Main)
-            }
-            Self::Other(_) => true,
-        }
+    /// Get the name of the workspace, `None` for the main workspace.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// Get the tree-space associated with the workspace if applicable.
     pub fn tree_space(&self) -> Option<&TreeSpace> {
-        match self {
-            Self::Tree(tree_space, _) => Some(tree_space),
-            Self::Other(_) => None,
-        }
+        self.tree_space.as_ref()
     }
 
     /// Get the path to the workspace.
     pub fn path(&self) -> &PathBuf {
-        match self {
-            Self::Tree(_, path) | Self::Other(path) => path,
-        }
+        &self.path
     }
 
     /// Remove the workspace directory, then its parent directories left empty,
@@ -119,11 +117,11 @@ impl Workspace {
     /// tree-space directory containing it (or the repo tree root for a
     /// workspace outside any tree-space).
     pub fn rm_empty_parents(&self, config: &Config) -> io::Result<()> {
-        let stop = match self {
-            Self::Tree(tree_space, _) => {
+        let stop = match &self.tree_space {
+            Some(tree_space) => {
                 config.root.join(tree_space.category(config).dir_name())
             }
-            Self::Other(_) => config.root.clone(),
+            None => config.root.clone(),
         };
 
         remove_empty_parents(self.path(), &stop)?;
@@ -145,6 +143,11 @@ pub fn remove_empty_parents(
         && current.starts_with(stop)
         && current != stop
     {
+        // Already removed along with another directory.
+        if !current.exists() {
+            dir = current.parent();
+            continue;
+        }
         if current.read_dir()?.next().is_some() {
             break;
         }
@@ -180,6 +183,9 @@ pub struct Repository {
     /// File the version control system updates when a workspace is added, if
     /// it has one.
     workspace_store: Option<TrackedFile>,
+    /// Directory of the version control system shared by all the workspaces
+    /// of the repository, which tells them apart from another clone.
+    common_dir: PathBuf,
 }
 
 impl Repository {
@@ -249,16 +255,26 @@ impl Repository {
         root: &Path,
     ) -> Result<Repository, Box<dyn Error>> {
         if let Some((vcs, is_submodule)) = VersionControlSystem::try_new(root) {
-            let workspace =
-                Workspace::new(TreeSpace::from_path(config, root), root);
-            let (remote_config, remote_url) =
-                vcs.get_repo(&workspace).get_remote_url()?;
-            let id = RepoId::from_repo(&root, remote_url.as_ref())?;
-            let workspace_store = vcs
-                .get_repo(&workspace)
-                .get_workspace_store()?
-                .map(TrackedFile::new)
-                .transpose()?;
+            let mut workspace = Workspace::new(
+                TreeSpace::from_path(config, root),
+                root.to_path_buf(),
+                None,
+            );
+            let (remote_config, id, workspace_store, common_dir, name) = {
+                let vcs_repo = vcs.get_repo(&workspace);
+                let (remote_config, remote_url) = vcs_repo.get_remote_url()?;
+                (
+                    remote_config,
+                    RepoId::from_repo(&root, remote_url.as_ref())?,
+                    vcs_repo
+                        .get_workspace_store()?
+                        .map(TrackedFile::new)
+                        .transpose()?,
+                    vcs_repo.common_dir()?,
+                    vcs_repo.workspace_name()?,
+                )
+            };
+            workspace.name = name;
 
             Ok(Self {
                 workspaces: Vec::from([workspace]),
@@ -267,6 +283,7 @@ impl Repository {
                 is_submodule,
                 remote_config: TrackedFile::new(remote_config)?,
                 workspace_store,
+                common_dir,
             })
         } else {
             Err(Box::new(NoRepositoryError(root.to_path_buf())))
@@ -286,9 +303,17 @@ impl Repository {
             || self.workspaces.iter().any(|w| !w.path().exists())
     }
 
-    /// Add a workspace to the repository.
+    /// Find out if `other` is a workspace of the same repository, rather
+    /// than another clone of it.
+    pub fn is_same_repository(&self, other: &Self) -> bool {
+        self.id == other.id && self.common_dir == other.common_dir
+    }
+
+    /// Add the workspaces of `other`, a workspace of the same repository. The
+    /// main workspace stays first.
     pub fn add_workspace(&mut self, other: Self) {
         self.workspaces.extend(other.workspaces);
+        self.workspaces.sort_by_key(|w| !w.is_main());
     }
 
     /// Find out if the repository has the specified workspace.
@@ -296,52 +321,20 @@ impl Repository {
         self.workspaces.iter().any(|w| w == workspace)
     }
 
-    /// Try to get the workspace located in the specified tree-space.
-    pub fn get_tree_workspace(
-        &self,
-        ui: &Ui,
-        tree_space: &TreeSpace,
-    ) -> Option<&Workspace> {
-        let res: Vec<&Workspace> = self
-            .workspaces
-            .iter()
-            .filter(|workspace| workspace.is_tree_workspace(tree_space))
-            .collect();
-
-        if res.is_empty() {
-            None
-        } else {
-            if res.len() != 1 {
-                ui.warning(
-                    "Found several copies of a same repository for a same \
-                     tree-space",
-                );
-            }
-            Some(res[0])
-        }
+    /// Get the workspace named `name`.
+    pub fn get_named_workspace(&self, name: &str) -> Option<&Workspace> {
+        self.workspaces.iter().find(|w| w.name() == Some(name))
     }
 
-    /// Get the workspace which corresponds to the main repository.
-    pub fn get_main_workspace(&self, ui: &Ui) -> &Workspace {
-        if self.workspaces.len() == 1 {
-            return &self.workspaces[0];
-        }
-        let res: Vec<&Workspace> = self
-            .workspaces
+    /// Get the main workspace of the repository. Without main workspace,
+    /// which happens for a repository found from one of its other workspaces,
+    /// get the first workspace.
+    pub fn get_main_workspace(&self) -> &Workspace {
+        self.workspaces
             .iter()
-            .filter(|workspace| workspace.is_main_workspace())
-            .collect();
-
-        if res.len() > 1 {
-            ui.warning("Found several copies of a same main repository.");
-        }
-        // Without main workspace, which only happens with a modified cache,
-        // fall back to the first workspace.
-        res.first().copied().unwrap_or_else(|| {
-            self.workspaces
-                .first()
-                .expect("a repository always has at least one workspace")
-        })
+            .find(|w| w.is_main())
+            .or_else(|| self.workspaces.first())
+            .expect("a repository always has at least one workspace")
     }
 
     /// Get the workspace which has been added to the repository last. Should
@@ -353,11 +346,35 @@ impl Repository {
             .expect("Must have at least 1 element")
     }
 
-    /// Get the expected path to the root of the repository within the repo
-    /// tree. If the repository is a submodule then, it has to be at its place
-    /// within its main repository and therefore we return None.
+    /// Get the tree-space the repository should be in. A submodule has to be
+    /// at its place within its main repository, so there is none for it.
     // TODO: Cache the result of that function. This might do API access which
     // we should not have to do uselessly multiple times.
+    pub async fn expected_tree(
+        &self,
+        ui: &mut Ui<'_>,
+        config: &Config,
+        strategy: ExpectedTreeStrategy,
+    ) -> Result<Option<TreeSpace>, Box<dyn Error>> {
+        if self.is_submodule {
+            return Ok(None);
+        }
+
+        Ok(Some(
+            self.id
+                .expected_tree(
+                    ui,
+                    config,
+                    Some(self.get_main_workspace().path()),
+                    strategy,
+                )
+                .await?,
+        ))
+    }
+
+    /// Get the expected path to the root of the workspace within the repo
+    /// tree. If the repository is a submodule then, it has to be at its place
+    /// within its main repository and therefore we return None.
     pub async fn expected_root(
         &self,
         ui: &mut Ui<'_>,
@@ -366,21 +383,17 @@ impl Repository {
         strategy: ExpectedTreeStrategy,
     ) -> Result<Option<PathBuf>, Box<dyn Error>> {
         assert!(self.has_workspace(workspace));
-        Ok(if self.is_submodule {
-            None
-        } else if let Some(tree_space) = workspace.tree_space()
-            && tree_space.kind().is_workspace()
-        {
-            // Additional workspaces belong to their own tree-space.
-            Some(tree_space.repo_location(config, &self.id)?)
-        } else {
-            Some(
-                self.id
-                    .expected_tree(ui, config, Some(workspace.path()), strategy)
-                    .await?
-                    .repo_location(config, &self.id)?,
-            )
-        })
+
+        self.expected_tree(ui, config, strategy)
+            .await?
+            .map(|tree_space| {
+                tree_space.workspace_location(
+                    config,
+                    &self.id,
+                    workspace.name(),
+                )
+            })
+            .transpose()
     }
 
     /// Get the git submodules present in the repository.
@@ -408,23 +421,39 @@ impl Repository {
         self.vcs.get_repo(workspace)
     }
 
-    /// Add a workspace in the specified tree-space.
-    pub fn add_workspace_in_tree(
+    /// Add the workspace `name` to the repository, next to its main
+    /// workspace. Returns the path of the new workspace.
+    pub fn add_named_workspace(
         &self,
-        ui: &Ui,
         config: &Config,
-        tree_space: &TreeSpace,
-    ) -> Result<(), Box<dyn Error>> {
-        let workspace_root = tree_space.repo_location(config, &self.id)?;
+        name: &str,
+    ) -> Result<PathBuf, Box<dyn Error>> {
+        let main = self.get_main_workspace();
+        let Some(tree_space) = main
+            .tree_space()
+            .filter(|tree_space| tree_space.has_workspaces())
+        else {
+            return Err(format!(
+                "The repository {} must be in the {} tree-space to have \
+                 workspaces",
+                self.id.name,
+                TreeSpace::Dev.name(config)
+            )
+            .into());
+        };
+        if self.get_named_workspace(name).is_some() {
+            return Err(format!(
+                "The repository {} already has a workspace named {name}",
+                self.id.name
+            )
+            .into());
+        }
+        let destination =
+            tree_space.workspace_location(config, &self.id, Some(name))?;
 
-        self.get_vcs_repo(self.get_main_workspace(ui))
-            .add_workspace(tree_space.name(config), &workspace_root)?;
+        self.get_vcs_repo(main).add_workspace(name, &destination)?;
 
-        // TODO mutable RepoTree requires some work...
-        // self.workspaces.push(Workspace::new(Some(tree_space.clone()),
-        // &workspace_root));
-
-        Ok(())
+        Ok(destination)
     }
 
     /// Get the identity the repository should use, and the changes its
@@ -496,6 +525,7 @@ impl Repository {
                 last_modified: Timestamp::UNIX_EPOCH,
             },
             workspace_store: None,
+            common_dir: PathBuf::from("/nonexistent/common"),
         }
     }
 }
@@ -503,6 +533,8 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use pollster::FutureExt;
 
     use super::*;
 
@@ -525,40 +557,43 @@ mod tests {
     #[test]
     fn rm_removes_empty_parents_up_to_the_tree_space() {
         let (_dir, config) = config();
-        create_dirs(&config, &["agent/test/owner/repo/src", "agent/other"]);
-        let workspace = Workspace::Tree(
-            TreeSpace::Agent,
-            config.root.join("agent/test/owner/repo"),
+        create_dirs(&config, &["dev/test/owner/repo/ws/src", "dev/other"]);
+        let workspace = Workspace::new(
+            Some(TreeSpace::Dev),
+            config.root.join("dev/test/owner/repo/ws"),
+            Some("ws".into()),
         );
 
         workspace.rm(&config).expect("removable workspace");
 
-        assert!(!config.root.join("agent/test").exists());
-        assert!(config.root.join("agent/other").is_dir());
+        assert!(!config.root.join("dev/test").exists());
+        assert!(config.root.join("dev/other").is_dir());
     }
 
     #[test]
     fn rm_keeps_the_tree_space_directory() {
         let (_dir, config) = config();
-        create_dirs(&config, &["agent/test/owner/repo"]);
-        let workspace = Workspace::Tree(
-            TreeSpace::Agent,
-            config.root.join("agent/test/owner/repo"),
+        create_dirs(&config, &["dev/test/owner/repo/default"]);
+        let workspace = Workspace::new(
+            Some(TreeSpace::Dev),
+            config.root.join("dev/test/owner/repo/default"),
+            None,
         );
 
         workspace.rm(&config).expect("removable workspace");
 
-        assert!(config.root.join("agent").is_dir());
-        assert!(!config.root.join("agent/test").exists());
+        assert!(config.root.join("dev").is_dir());
+        assert!(!config.root.join("dev/test").exists());
     }
 
     #[test]
     fn rm_stops_at_the_first_non_empty_parent() {
         let (_dir, config) = config();
         create_dirs(&config, &["dev/test/owner/repo", "dev/test/owner/other"]);
-        let workspace = Workspace::Tree(
-            TreeSpace::Dev,
+        let workspace = Workspace::new(
+            Some(TreeSpace::Dev),
             config.root.join("dev/test/owner/repo"),
+            None,
         );
 
         workspace.rm(&config).expect("removable workspace");
@@ -574,7 +609,7 @@ mod tests {
         let path = outside.path().join("parent/repo");
         fs::create_dir_all(&path).expect("cannot create directory");
 
-        Workspace::Other(path.clone())
+        Workspace::new(None, path.clone(), None)
             .rm(&config)
             .expect("removable");
 
@@ -586,67 +621,128 @@ mod tests {
     #[test]
     fn rm_of_missing_workspace_fails() {
         let (_dir, config) = config();
-        let workspace = Workspace::Tree(
-            TreeSpace::Dev,
+        let workspace = Workspace::new(
+            Some(TreeSpace::Dev),
             config.root.join("dev/test/missing"),
+            None,
         );
 
         assert!(workspace.rm(&config).is_err());
     }
 
-    /// Repository with workspaces in `tree_spaces`.
-    fn repository(tree_spaces: &[TreeSpace]) -> Repository {
+    /// Repository `o/r` with a workspace per name of `names`, `None` for the
+    /// main one.
+    fn repository(names: &[Option<&str>]) -> Repository {
         Repository::for_test(
             RepoId::from_remote_url("https://test.com/o/r").expect("valid URL"),
             VersionControlSystem::Git,
-            tree_spaces
+            names
                 .iter()
-                .map(|t| {
-                    Workspace::Tree(t.clone(), PathBuf::from(format!("/{t:?}")))
+                .map(|name| {
+                    Workspace::new(
+                        Some(TreeSpace::Dev),
+                        PathBuf::from(format!(
+                            "/r/{}",
+                            name.unwrap_or("default")
+                        )),
+                        name.map(String::from),
+                    )
                 })
                 .collect(),
         )
     }
 
     #[test]
-    fn main_and_tree_workspaces() {
-        let config = Config::test_default();
-        let ui = Ui::new(&config);
-        let repository = repository(&[TreeSpace::Agent, TreeSpace::Dev]);
+    fn main_and_named_workspaces() {
+        let repository = repository(&[Some("ws"), None, Some("other")]);
 
         assert_eq!(
-            repository.get_main_workspace(&ui).tree_space(),
-            Some(&TreeSpace::Dev)
+            repository.get_main_workspace().path(),
+            &PathBuf::from("/r/default")
         );
         assert_eq!(
-            repository
-                .get_tree_workspace(&ui, &TreeSpace::Agent)
-                .and_then(Workspace::tree_space),
-            Some(&TreeSpace::Agent)
+            repository.get_named_workspace("ws").map(Workspace::path),
+            Some(&PathBuf::from("/r/ws"))
         );
-        assert!(
-            repository
-                .get_tree_workspace(&ui, &TreeSpace::Archive)
-                .is_none()
-        );
+        assert!(repository.get_named_workspace("default").is_none());
+        assert!(repository.get_named_workspace("missing").is_none());
+    }
+
+    #[test]
+    fn main_workspace_without_main_falls_back_to_the_first() {
+        let repository = repository(&[Some("ws"), Some("other")]);
+
         assert_eq!(
-            repository.get_latest_workspace().tree_space(),
-            Some(&TreeSpace::Dev)
+            repository.get_main_workspace().path(),
+            &PathBuf::from("/r/ws")
         );
     }
 
     #[test]
-    fn main_workspace_without_main_tree_space_falls_back_to_the_first() {
-        let config = Config::test_default();
-        let ui = Ui::new(&config);
-        let mut repository = repository(&[TreeSpace::Agent]);
-        repository
-            .workspaces
-            .push(Workspace::Tree(TreeSpace::Agent, PathBuf::from("/other")));
+    fn added_workspaces_keep_the_main_first() {
+        let mut repository = repository(&[Some("ws")]);
+        repository.add_workspace(Repository::for_test(
+            repository.id.clone(),
+            VersionControlSystem::Git,
+            vec![Workspace::new(None, PathBuf::from("/r/default"), None)],
+        ));
 
         assert_eq!(
-            repository.get_main_workspace(&ui).path(),
-            &PathBuf::from("/Agent")
+            repository
+                .workspaces
+                .iter()
+                .map(Workspace::name)
+                .collect::<Vec<_>>(),
+            [None, Some("ws")]
+        );
+    }
+
+    #[test]
+    fn workspaces_of_other_clones_are_not_the_same_repository() {
+        let a = repository(&[None]);
+        let mut b = repository(&[None]);
+        assert!(a.is_same_repository(&b));
+
+        b.common_dir = PathBuf::from("/elsewhere");
+
+        assert!(!a.is_same_repository(&b));
+    }
+
+    #[test]
+    fn expected_root_of_workspaces() {
+        let config = Config::test_default();
+        let mut ui = Ui::new(&config);
+        let repository = repository(&[None, Some("ws")]);
+        let mut expected = |workspace| {
+            repository
+                .expected_root(
+                    &mut ui,
+                    &config,
+                    workspace,
+                    ExpectedTreeStrategy::ForceDev,
+                )
+                .block_on()
+                .expect("valid location")
+        };
+
+        assert_eq!(
+            expected(&repository.workspaces[0]),
+            Some(PathBuf::from("/home/user/work/dev/test/o/r/default"))
+        );
+        assert_eq!(
+            expected(&repository.workspaces[1]),
+            Some(PathBuf::from("/home/user/work/dev/test/o/r/ws"))
+        );
+        assert!(
+            repository
+                .expected_root(
+                    &mut ui,
+                    &config,
+                    &repository.workspaces[1],
+                    ExpectedTreeStrategy::ForceArchive,
+                )
+                .block_on()
+                .is_err()
         );
     }
 }

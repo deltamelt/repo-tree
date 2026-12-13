@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use globset::Glob;
 use serde::Deserialize;
 use serde::Serialize;
-use strum::IntoEnumIterator;
 
 use crate::config::Config;
 use crate::config::config_file;
@@ -23,7 +22,6 @@ use crate::repository::Repository;
 use crate::repository::TrackedFile;
 use crate::repository::Workspace;
 use crate::tree_space::TreeSpace;
-use crate::tree_space::TreeSpaceKind;
 use crate::ui::Ui;
 use crate::ui_error;
 use crate::ui_hint;
@@ -34,7 +32,6 @@ use crate::ui_warning;
 fn search_dir(
     ui: &Ui<'_>,
     config: &Config,
-    tree_space_kind: &TreeSpaceKind,
     repositories: &mut Vec<Repository>,
     empty_dirs: &mut Vec<PathBuf>,
     unloadable: &mut bool,
@@ -63,27 +60,11 @@ fn search_dir(
         let root = entry.path();
 
         match Repository::try_new(config, &root) {
-            Ok(repo) => {
-                if !tree_space_kind.is_workspace() {
-                    repositories.push(repo);
-                } else if let Some(main_repo) =
-                    repositories.iter_mut().find(|r| r.id == repo.id)
-                {
-                    main_repo.add_workspace(repo);
-                } else {
-                    ui_warning!(
-                        ui,
-                        "Unexpected workspace repository without a known \
-                         default associated in {}",
-                        root.display()
-                    );
-                }
-            }
+            Ok(repo) => add_repository(repositories, repo),
             Err(err) if err.downcast_ref::<NoRepositoryError>().is_some() => {
                 search_dir(
                     ui,
                     config,
-                    tree_space_kind,
                     repositories,
                     empty_dirs,
                     unloadable,
@@ -105,6 +86,74 @@ fn search_dir(
 
     if empty_dir {
         empty_dirs.push(dir.to_path_buf());
+    }
+}
+
+/// Add the repository found to the repositories, as a workspace of one of
+/// them when it is one.
+fn add_repository(repositories: &mut Vec<Repository>, repo: Repository) {
+    if let Some(main_repo) = repositories
+        .iter_mut()
+        .find(|r| r.is_same_repository(&repo))
+    {
+        main_repo.add_workspace(repo);
+    } else {
+        repositories.push(repo);
+    }
+}
+
+/// Add to the repositories their workspaces located in the repo tree which
+/// were not found in the tree-spaces, such as the workspaces of a former
+/// tree-space, so that they can be moved where they belong. Set `unloadable`
+/// when a workspace cannot be loaded.
+fn add_unseen_workspaces(
+    ui: &Ui<'_>,
+    config: &Config,
+    repositories: &mut Vec<Repository>,
+    unloadable: &mut bool,
+) {
+    let mut unseen = Vec::new();
+    // The paths of the workspaces are canonical.
+    let root = config.root.canonicalize().unwrap_or(config.root.clone());
+
+    for repository in repositories.iter() {
+        let workspaces = match repository
+            .get_vcs_repo(repository.get_main_workspace())
+            .list_workspaces()
+        {
+            Ok(workspaces) => workspaces,
+            Err(err) => {
+                ui_error!(
+                    ui,
+                    "Unable to list the workspaces of the repository {}: {err}",
+                    repository.id.display(config),
+                );
+                continue;
+            }
+        };
+        unseen.extend(workspaces.into_iter().filter(|w| {
+            w.path.starts_with(&root)
+                && w.path.is_dir()
+                && !repository.workspaces.iter().any(|known| {
+                    known.path() == &w.path
+                        || known.path().canonicalize().ok().as_ref()
+                            == Some(&w.path)
+                })
+        }));
+    }
+
+    for workspace in unseen {
+        match Repository::try_new(config, &workspace.path) {
+            Ok(repo) => add_repository(repositories, repo),
+            Err(err) => {
+                *unloadable = true;
+                ui_error!(
+                    ui,
+                    "Unable to load the workspace {}: {err}",
+                    workspace.path.display()
+                );
+            }
+        }
     }
 }
 
@@ -143,16 +192,10 @@ fn search(
 
     for entry in entries.flatten() {
         let dir_path = entry.path();
-        if let Some(tree_space) =
-            TreeSpace::from_dir_name(config, &entry.file_name())
-        {
-            if tree_space.kind().is_workspace() {
-                continue;
-            }
+        if TreeSpace::from_dir_name(config, &entry.file_name()).is_some() {
             search_dir(
                 ui,
                 config,
-                &tree_space.kind(),
                 &mut repositories,
                 &mut empty_dirs,
                 &mut unloadable,
@@ -167,20 +210,7 @@ fn search(
         }
     }
 
-    for tree_space in
-        TreeSpace::iter().filter(|tree_space| tree_space.kind().is_workspace())
-    {
-        let dir_path = config.root.join(tree_space.category(config).dir_name());
-        search_dir(
-            ui,
-            config,
-            &tree_space.kind(),
-            &mut repositories,
-            &mut empty_dirs,
-            &mut unloadable,
-            &dir_path,
-        );
-    }
+    add_unseen_workspaces(ui, config, &mut repositories, &mut unloadable);
 
     if mode == LoadMode::Update {
         // A workspace moved without telling the version control system
@@ -211,12 +241,8 @@ fn forget_missing_workspaces(
     config: &Config,
     repository: &Repository,
 ) {
-    let Some(workspace) = repository.workspaces.first() else {
-        return;
-    };
-
     match repository
-        .get_vcs_repo(workspace)
+        .get_vcs_repo(repository.get_main_workspace())
         .forget_missing_workspaces()
     {
         Ok(forgotten) => {
@@ -654,6 +680,25 @@ mod tests {
             path
         }
 
+        /// Add a Git worktree of the repository at `main` at `path` in the
+        /// tree.
+        fn git_worktree(&self, main: &Path, path: &str) -> PathBuf {
+            let path = self.path(path);
+            let git = |args: &[&str]| {
+                let status = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(main)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                    .args(args)
+                    .output()
+                    .expect("cannot run git");
+                assert!(status.status.success(), "git {args:?}: {status:?}");
+            };
+            git(&["commit", "--quiet", "--allow-empty", "-m", "commit"]);
+            git(&["worktree", "add", "--quiet", path.to_str().expect("UTF-8")]);
+            path
+        }
+
         /// Search the repositories of the tree.
         fn search(&self) -> (Vec<Repository>, Vec<PathBuf>) {
             search(&Ui::new(&self.config), &self.config, LoadMode::Update)
@@ -663,13 +708,14 @@ mod tests {
     #[test]
     fn search_finds_repositories_of_every_tree_space() {
         let tree = Tree::new();
-        let bar =
-            tree.git_repo("dev/test/foo/bar", Some("https://test.com/foo/bar"));
+        let bar = tree.git_repo(
+            "dev/test/foo/bar/default",
+            Some("https://test.com/foo/bar"),
+        );
+        let ws = tree.git_worktree(&bar, "dev/test/foo/bar/ws");
         let old =
             tree.git_repo("archive/test/foo/old", Some("git@test.com:foo/old"));
         let project = tree.git_repo("local/project", None);
-        let agent = tree
-            .git_repo("agent/test/foo/bar", Some("https://test.com/foo/bar"));
 
         let (mut repositories, empty_dirs) = tree.search();
         repositories.sort_by(|a, b| a.id.name.cmp(&b.id.name));
@@ -685,17 +731,21 @@ mod tests {
                 (
                     "foo/bar".to_string(),
                     vec![
-                        Workspace::Tree(TreeSpace::Dev, bar),
-                        Workspace::Tree(TreeSpace::Agent, agent),
+                        Workspace::new(Some(TreeSpace::Dev), bar, None),
+                        Workspace::new(
+                            Some(TreeSpace::Dev),
+                            ws,
+                            Some("ws".into())
+                        ),
                     ]
                 ),
                 (
                     "foo/old".to_string(),
-                    vec![Workspace::Tree(TreeSpace::Archive, old)]
+                    vec![Workspace::new(Some(TreeSpace::Archive), old, None)]
                 ),
                 (
                     "project".to_string(),
-                    vec![Workspace::Tree(TreeSpace::Local, project)]
+                    vec![Workspace::new(Some(TreeSpace::Local), project, None)]
                 ),
             ]
         );
@@ -703,6 +753,49 @@ mod tests {
             repositories
                 .iter()
                 .all(|r| r.vcs == VersionControlSystem::Git)
+        );
+    }
+
+    #[test]
+    fn search_keeps_clones_of_a_same_repository_apart() {
+        let tree = Tree::new();
+        tree.git_repo(
+            "dev/test/foo/bar/default",
+            Some("https://test.com/foo/bar"),
+        );
+        tree.git_repo("dev/test/copy", Some("https://test.com/foo/bar"));
+
+        let (repositories, _) = tree.search();
+
+        assert_eq!(repositories.len(), 2);
+        assert!(repositories.iter().all(|r| r.workspaces.len() == 1));
+    }
+
+    #[test]
+    fn search_finds_workspaces_outside_the_tree_spaces() {
+        let tree = Tree::new();
+        let main = tree.git_repo(
+            "dev/test/foo/bar/default",
+            Some("https://test.com/foo/bar"),
+        );
+        // Workspace of the former agent tree-space.
+        let agent = tree.git_worktree(&main, "agent/test/foo/bar");
+        // Workspaces outside the repo tree are not part of it.
+        let outside = tempfile::tempdir().expect("cannot create directory");
+        tree.git_worktree(
+            &main,
+            outside.path().join("review").to_str().expect("UTF-8 path"),
+        );
+
+        let (repositories, _) = tree.search();
+
+        assert_eq!(repositories.len(), 1);
+        assert_eq!(
+            repositories[0].workspaces,
+            [
+                Workspace::new(Some(TreeSpace::Dev), main, None),
+                Workspace::new(None, agent, Some("bar".into())),
+            ]
         );
     }
 
@@ -737,19 +830,6 @@ mod tests {
             empty_dirs.iter().all(|dir| !dir.starts_with(&broken)),
             "{empty_dirs:?}"
         );
-    }
-
-    #[test]
-    fn search_ignores_workspace_without_main_repository() {
-        let tree = Tree::new();
-        tree.git_repo(
-            "agent/test/foo/orphan",
-            Some("https://test.com/foo/orphan"),
-        );
-
-        let (repositories, _) = tree.search();
-
-        assert_eq!(repositories, []);
     }
 
     #[test]
@@ -799,8 +879,11 @@ mod tests {
     #[test]
     fn cache_round_trips() {
         let tree = Tree::new();
-        tree.git_repo("dev/test/foo/bar", Some("https://test.com/foo/bar"));
-        tree.git_repo("agent/test/foo/bar", Some("https://test.com/foo/bar"));
+        let main = tree.git_repo(
+            "dev/test/foo/bar/default",
+            Some("https://test.com/foo/bar"),
+        );
+        tree.git_worktree(&main, "dev/test/foo/bar/ws");
         tree.git_repo("local/project", None);
         let repo_tree = RepoTree::from_repositories(tree.search().0);
 
@@ -835,20 +918,25 @@ mod tests {
         assert_eq!(path(Some(""), Some("")), None);
     }
 
-    /// Repository of the `test.com` host named `name`, with a workspace in
-    /// each of `tree_spaces`.
-    fn repo(name: &str, tree_spaces: &[TreeSpace]) -> Repository {
+    /// Repository of the `test.com` host named `name`, with a workspace per
+    /// tree-space and name of `workspaces`, `None` naming the main one.
+    fn repo(
+        name: &str,
+        workspaces: &[(TreeSpace, Option<&str>)],
+    ) -> Repository {
         let id = RepoId::from_remote_url(&format!("https://test.com/{name}"))
             .expect("valid URL");
         Repository::for_test(
             id,
             VersionControlSystem::Git,
-            tree_spaces
+            workspaces
                 .iter()
-                .map(|t| {
-                    Workspace::Tree(
-                        t.clone(),
-                        PathBuf::from(format!("/{t:?}/{name}")),
+                .map(|(t, ws)| {
+                    let path = PathBuf::from(format!("/{t:?}/{name}"));
+                    Workspace::new(
+                        Some(t.clone()),
+                        ws.map_or_else(|| path.clone(), |ws| path.join(ws)),
+                        ws.map(String::from),
                     )
                 })
                 .collect(),
@@ -859,13 +947,16 @@ mod tests {
     fn filtered(hosts: &[&str], names: &[&str], trees: &[&str]) -> Vec<String> {
         let config = Config::test_default();
         let ui = Ui::new(&config);
-        let mut local = repo("x", &[TreeSpace::Local]);
+        let mut local = repo("x", &[(TreeSpace::Local, None)]);
         local.id.remote = None;
         local.id.name = "local-project".into();
         let repo_tree = RepoTree::from_repositories(vec![
-            repo("owner/a", &[TreeSpace::Dev, TreeSpace::Agent]),
-            repo("owner/b", &[TreeSpace::Archive]),
-            repo("other/c", &[TreeSpace::Dev]),
+            repo(
+                "owner/a",
+                &[(TreeSpace::Dev, None), (TreeSpace::Dev, Some("ws"))],
+            ),
+            repo("owner/b", &[(TreeSpace::Archive, None)]),
+            repo("other/c", &[(TreeSpace::Dev, None)]),
             local,
         ]);
         let globs = |patterns: &[&str]| -> Vec<Glob> {
@@ -889,7 +980,7 @@ mod tests {
             filtered(&["test"], &[], &[]),
             [
                 "/Dev/owner/a",
-                "/Agent/owner/a",
+                "/Dev/owner/a/ws",
                 "/Archive/owner/b",
                 "/Dev/other/c"
             ]
@@ -897,7 +988,7 @@ mod tests {
         assert_eq!(filtered(&["git*"], &[], &[]), Vec::<String>::new());
         assert_eq!(
             filtered(&[], &["owner/*"], &[]),
-            ["/Dev/owner/a", "/Agent/owner/a", "/Archive/owner/b"]
+            ["/Dev/owner/a", "/Dev/owner/a/ws", "/Archive/owner/b"]
         );
         assert_eq!(
             filtered(&[], &[], &["archive", "local"]),
@@ -905,7 +996,7 @@ mod tests {
         );
         assert_eq!(
             filtered(&[], &["*/a", "*/c"], &["dev"]),
-            ["/Dev/owner/a", "/Dev/other/c"]
+            ["/Dev/owner/a", "/Dev/owner/a/ws", "/Dev/other/c"]
         );
     }
 
@@ -913,14 +1004,14 @@ mod tests {
     fn get_workspace_by_path() {
         let repo_tree = RepoTree::from_repositories(vec![repo(
             "owner/a",
-            &[TreeSpace::Dev, TreeSpace::Agent],
+            &[(TreeSpace::Dev, None), (TreeSpace::Dev, Some("ws"))],
         )]);
 
         let (repository, workspace) = repo_tree
-            .get_workspace(Path::new("/Agent/owner/a"))
+            .get_workspace(Path::new("/Dev/owner/a/ws"))
             .expect("known workspace");
         assert_eq!(repository.id.name, "owner/a");
-        assert_eq!(workspace.tree_space(), Some(&TreeSpace::Agent));
-        assert!(repo_tree.get_workspace(Path::new("/Agent/owner")).is_none());
+        assert_eq!(workspace.name(), Some("ws"));
+        assert!(repo_tree.get_workspace(Path::new("/Dev/owner")).is_none());
     }
 }
