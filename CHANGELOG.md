@@ -142,6 +142,9 @@ None
 - **forge**: GitLab forges are asked as GitHub ones, with the API token of the
   identity: archive state, renames, `rt clone` search and fork parent. A
   search `group/term` searches `term` within the group.
+- **forge**: Forgejo forges, such as Codeberg, are asked as GitHub ones too.
+- **clone**: Without `--host`, the search starts on the host most
+  repositories of the repo tree come from.
 
 ### Fixed bugs
 

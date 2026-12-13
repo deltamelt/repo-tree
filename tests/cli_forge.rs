@@ -259,7 +259,7 @@ fn clone_searches_the_forge_for_its_argument() {
     let server = FakeServer::start(&[&answer]);
 
     let mut tty = env.rt_tty(
-        &["clone", "--vcs", "git", "repo user:owner"],
+        &["clone", "--host", HOST, "--vcs", "git", "repo user:owner"],
         &[("RT_GITHUB_API_URL", &server.url)],
     );
     let screen = tty.wait_for("1 repository");
@@ -301,7 +301,10 @@ fn clone_searches_the_forge_on_enter_only() {
         &search_answer("unused"),
     ]);
 
-    let mut tty = env.rt_tty(&["clone"], &[("RT_GITHUB_API_URL", &server.url)]);
+    let mut tty = env.rt_tty(
+        &["clone", "--host", HOST],
+        &[("RT_GITHUB_API_URL", &server.url)],
+    );
     tty.wait_for("Type the query, then Enter to search");
     // Without query, Enter lists the repositories of the user.
     tty.send("\r");
@@ -432,7 +435,7 @@ fn clone_of_a_fork_found_by_the_search_adds_its_parent_as_remote() {
     let server = FakeServer::start(&[&found, FORK]);
 
     let mut tty = env.rt_tty(
-        &["clone", "--vcs", "git", "repo"],
+        &["clone", "--host", HOST, "--vcs", "git", "repo"],
         &[("RT_GITHUB_API_URL", &server.url)],
     );
     tty.wait_for("owner/repo [fork]");
@@ -552,7 +555,7 @@ fn clone_searches_gitlab() {
     let server = FakeServer::start(&[&found]);
 
     let mut tty = env.rt_tty(
-        &["clone", "--vcs", "git", "group/re"],
+        &["clone", "--host", HOST, "--vcs", "git", "group/re"],
         &[("RT_GITLAB_API_URL", &server.url)],
     );
     tty.wait_for("> group/repo");
@@ -614,4 +617,71 @@ fn clone_of_a_gitlab_fork_adds_its_parent_as_remote() {
         Env::remote_url("group/upstream/repo")
     );
     server.received();
+}
+
+#[test]
+fn archived_forgejo_repository_moves_to_the_archive() {
+    let env = Env::new();
+    configure_token_of(&env, "Forgejo");
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let answer = repository(true);
+    let server = FakeServer::start(&[&answer]);
+
+    let assert = env
+        .rt()
+        .env("RT_FORGEJO_API_URL", &server.url)
+        .args(["clean", "--dry-run"])
+        .assert()
+        .success();
+
+    assert!(
+        stdout(&assert).contains(&format!(
+            "- owner/repo: {} => {}",
+            repo.display(),
+            env.root.join("archive/example/owner/repo").display()
+        )),
+        "{}",
+        stderr(&assert)
+    );
+    let requests = server.received();
+    assert_eq!(requests[0].path, "/repos/owner/repo");
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("token secret-api-token")
+    );
+}
+
+#[test]
+fn clone_searches_forgejo_and_adds_the_parent_of_a_fork() {
+    let env = Env::new();
+    configure_token_of(&env, "Forgejo");
+    let url = env.bare_remote("owner/repo");
+    env.bare_remote("upstream/repo");
+    let found = format!(
+        r#"{{"ok": true, "data": [{{"full_name": "owner/repo",
+            "fork": true, "ssh_url": "{url}"}}]}}"#
+    );
+    let server = FakeServer::start(&[&found, FORK]);
+
+    let mut tty = env.rt_tty(
+        &["clone", "--host", HOST, "--vcs", "git", "repo"],
+        &[("RT_FORGEJO_API_URL", &server.url)],
+    );
+    tty.wait_for("> owner/repo [fork]");
+    tty.send("\r");
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    assert_eq!(
+        env.git(
+            &env.dev_workspace("owner/repo"),
+            &["remote", "get-url", "upstream"]
+        )
+        .trim(),
+        Env::remote_url("upstream/repo")
+    );
+    let requests = server.received();
+    assert_eq!(requests[0].path, "/repos/search?q=repo&limit=50");
+    assert_eq!(requests[1].path, "/repos/owner/repo");
 }

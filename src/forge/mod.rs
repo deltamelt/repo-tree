@@ -1,4 +1,5 @@
 //! Interaction with the different forges.
+pub mod forgejo;
 pub mod github;
 pub mod gitlab;
 mod rest;
@@ -88,7 +89,7 @@ impl Forge {
 
     /// Find out if rt can interact with the API of the forge.
     pub fn has_api(&self) -> bool {
-        matches!(self, Self::GitHub | Self::GitLab)
+        matches!(self, Self::GitHub | Self::GitLab | Self::Forgejo)
     }
 
     /// Hint on the queries the search of the forge takes.
@@ -114,7 +115,10 @@ impl Forge {
         match self {
             Self::GitHub => Ok(Box::new(github::GitHubApi::new(host, token)?)),
             Self::GitLab => Ok(Box::new(gitlab::GitLabApi::new(host, token)?)),
-            Self::Forgejo | Self::Bitbucket => {
+            Self::Forgejo => {
+                Ok(Box::new(forgejo::ForgejoApi::new(host, token)?))
+            }
+            Self::Bitbucket => {
                 Err(Box::new(UnimplementedForgeApi(format!("{self:?}"))))
             }
         }

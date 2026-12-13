@@ -190,30 +190,31 @@ fn complete_host(current: &OsStr) -> Vec<CompletionCandidate> {
 }
 
 /// Get the hosts to search, with the hint on the queries of their forge,
-/// and the index of the one to start with: the given one if rt can search
-/// it, the first one otherwise.
+/// and the index of the given one, if rt can search it.
 fn hosts_to_search(
     config: &Config,
     host: Option<String>,
-) -> Result<(Vec<search_view::SearchHost>, usize), Box<dyn Error>> {
+) -> Result<(Vec<search_view::SearchHost>, Option<usize>), Box<dyn Error>> {
     let hosts = searchable_hosts(config);
     let names: Vec<&str> = hosts.iter().map(|(host, _)| *host).collect();
 
     let index = match host {
-        Some(host) => hosts
-            .iter()
-            .position(|(searchable, _)| *searchable == host)
-            .ok_or_else(|| {
-                format!(
-                    "rt cannot search the forge of {host}, only the ones of: \
-                     {}",
-                    names.join(", ")
-                )
-            })?,
+        Some(host) => Some(
+            hosts
+                .iter()
+                .position(|(searchable, _)| *searchable == host)
+                .ok_or_else(|| {
+                    format!(
+                        "rt cannot search the forge of {host}, only the ones \
+                         of: {}",
+                        names.join(", ")
+                    )
+                })?,
+        ),
         None if hosts.is_empty() => {
             return Err("No configured host has a forge rt can search".into());
         }
-        None => 0,
+        None => None,
     };
 
     Ok((
@@ -223,6 +224,24 @@ fn hosts_to_search(
             .collect(),
         index,
     ))
+}
+
+/// Index of the host most repositories of the repo tree are cloned from,
+/// the forge most likely searched: the first one on a tie.
+fn most_cloned(
+    hosts: &[search_view::SearchHost],
+    cloned: &HashSet<(String, String)>,
+) -> usize {
+    let count =
+        |host: &str| cloned.iter().filter(|(cloned, _)| cloned == host).count();
+
+    hosts
+        .iter()
+        .enumerate()
+        // The maximum is the last one: reversed, the first one wins a tie.
+        .rev()
+        .max_by_key(|(_, (host, _))| count(host))
+        .map_or(0, |(index, _)| index)
 }
 
 /// Host and lowercase name of the repositories of the repo tree, to tell
@@ -254,6 +273,7 @@ async fn search_repository(
     let (hosts, host) = hosts_to_search(config, host)?;
     search_view::ensure_terminal()?;
     let cloned = cloned_repositories(ui, config);
+    let host = host.unwrap_or_else(|| most_cloned(&hosts, &cloned));
     let Some((host, repository)) =
         search_view::run(ui, config, forges, hosts, host, query, &cloned)
             .await?
@@ -322,5 +342,43 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: CloneArgs) -> i32 {
             ui.error(err);
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hosts to search named `names`.
+    fn hosts(names: &[&str]) -> Vec<search_view::SearchHost> {
+        names
+            .iter()
+            .map(|name| ((*name).to_string(), "Hint"))
+            .collect()
+    }
+
+    /// Repositories cloned from the `hosts`, one per entry.
+    fn cloned(hosts: &[&str]) -> HashSet<(String, String)> {
+        hosts
+            .iter()
+            .enumerate()
+            .map(|(index, host)| ((*host).to_string(), format!("o/r{index}")))
+            .collect()
+    }
+
+    #[test]
+    fn search_starts_on_the_host_most_cloned_from() {
+        let hosts = hosts(&["codeberg.org", "github.com", "gitlab.com"]);
+
+        assert_eq!(
+            most_cloned(
+                &hosts,
+                &cloned(&["gitlab.com", "github.com", "github.com"])
+            ),
+            1
+        );
+        assert_eq!(most_cloned(&hosts, &cloned(&["gitlab.com"])), 2);
+        // On a tie, the first one.
+        assert_eq!(most_cloned(&hosts, &cloned(&[])), 0);
     }
 }
