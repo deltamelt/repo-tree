@@ -2,6 +2,7 @@
 jj = "0.48.0"
 node = "latest"
 prettier = "latest"
+taplo = "latest"
 uv = "latest"
 
 [settings]
@@ -16,4 +17,6 @@ jj config set --repo fix.tools.rustfmt.command '["rustfmt", "+nightly", "--editi
 jj config set --repo fix.tools.rustfmt.patterns '["glob:**/*.rs"]'
 jj config set --repo fix.tools.prettier.command '["npx", "--no-install", "prettier", "--stdin-filepath=$path"]'
 jj config set --repo fix.tools.prettier.patterns '["glob:**/*.yml", "glob:**/*.yaml", "glob:**/*.md", "glob:**/*.markdown", "glob:**/*.json"]'
+jj config set --repo fix.tools.taplo.command '["env", "RUST_LOG=warn", "taplo", "fmt", "--stdin-filepath=$path", "-"]'
+jj config set --repo fix.tools.taplo.patterns '["glob:**/*.toml"]'
 """

@@ -686,3 +686,5 @@ the same formatters as CI, configure the repository once with:
 ```bash
 mise run setup-jj-fix
 ```
+
+TOML files are also linted in CI, run the same check with `taplo check`.

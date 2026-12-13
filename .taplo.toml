@@ -1,0 +1,7 @@
+include = ["**/*.toml"]
+exclude = [".jj/**", ".venv/**", "node_modules/**", "target/**", "**/target/**"]
+
+[formatting]
+# uv and dependabot write arrays one item per line: keep them that way.
+array_auto_collapse = false
+indent_string = "    "
