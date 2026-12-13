@@ -1,10 +1,16 @@
 //! Utils for the script.
 
+use std::env::var;
+use std::env::var_os;
 use std::error::Error;
 use std::fs::metadata;
+use std::io::IsTerminal;
+use std::io::Write;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Command;
+use std::process::Stdio;
 
 use jiff::Timestamp;
 
@@ -32,6 +38,44 @@ pub fn normalize(path: &Path) -> PathBuf {
     }
 
     ret
+}
+
+/// Exit status of the shell when it does not find the command.
+const COMMAND_NOT_FOUND: i32 = 127;
+
+/// Show `text` through the pager of the user, `$PAGER` or `less`. With
+/// `less`, it quits at once when the text fits on the screen, and keeps the
+/// colors, as with Git. Whether the pager showed the text.
+fn page(text: &str) -> bool {
+    let pager = var("PAGER")
+        .ok()
+        .filter(|pager| !pager.trim().is_empty())
+        .unwrap_or_else(|| "less".to_string());
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(&pager).stdin(Stdio::piped());
+    if var_os("LESS").is_none() {
+        command.env("LESS", "FRX");
+    }
+
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        // Quitting the pager before the end closes its input: not an error.
+        let _ = stdin.write_all(text.as_bytes());
+    }
+
+    child
+        .wait()
+        .is_ok_and(|status| status.code() != Some(COMMAND_NOT_FOUND))
+}
+
+/// Print `text` on the standard output, through the pager of the user when
+/// it is a terminal, unless `no_pager`.
+pub fn print_paged(text: &str, no_pager: bool) {
+    if no_pager || !std::io::stdout().is_terminal() || !page(text) {
+        print!("{text}");
+    }
 }
 
 /// Iterate over `values` starting after `start`, wrapping around, and

@@ -69,6 +69,9 @@ Raw example of output of `rt tree`
     └── ... # Repositories which has no remote configured.
 ```
 
+On a terminal, `rt tree` shows the tree through your pager (`$PAGER`, `less`
+by default), unless `--no-pager` is given.
+
 Main features:
 
 - Keep the Repo Tree organized:

@@ -147,6 +147,8 @@ None
   are generated for bash too.
 - **utils**: The shell utils are generated for fish too, completed as the `rt`
   commands they run.
+- **tree**: On a terminal, `rt tree` shows the tree through the pager
+  (`$PAGER`, `less` by default), `--no-pager` printing it.
 - **archive**: `rt archive` archives a repository on its forge and moves it to
   the archive tree-space, `rt unarchive` does the opposite.
 - **identity**: `rt identity login --host <host>` logs in to GitLab too, with
