@@ -2,7 +2,9 @@
 
 use std::error::Error;
 use std::fs::metadata;
+use std::path::Component;
 use std::path::Path;
+use std::path::PathBuf;
 
 use jiff::Timestamp;
 
@@ -12,6 +14,24 @@ use crate::error::GetLastModifiedError;
 pub fn get_last_modified(path: &Path) -> Result<Timestamp, Box<dyn Error>> {
     Timestamp::try_from(metadata(path)?.modified()?)
         .map_err(|_| GetLastModifiedError(path.display().to_string()).into())
+}
+
+/// Resolve the `.` and `..` components of a path without accessing the
+/// filesystem: the directories may have moved, or not exist anymore.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut ret = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::CurDir => (),
+            Component::ParentDir => {
+                ret.pop();
+            }
+            other => ret.push(other),
+        }
+    }
+
+    ret
 }
 
 /// Iterate over `values` starting after `start`, wrapping around, and
@@ -89,6 +109,15 @@ mod tests {
             into_iter_from(values.iter().collect(), Some(&'a'), false).count(),
             0
         );
+    }
+
+    #[test]
+    fn normalize_resolves_dots_without_the_filesystem() {
+        assert_eq!(
+            normalize(Path::new("/a/./b/../c/d/..")),
+            PathBuf::from("/a/c")
+        );
+        assert_eq!(normalize(Path::new("a/../../b")), PathBuf::from("b"));
     }
 
     #[test]

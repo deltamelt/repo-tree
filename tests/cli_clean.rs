@@ -182,9 +182,16 @@ fn moved_workspaces_stay_linked() {
         workspaces.contains(&format!("review {}\n", outside.display())),
         "{workspaces}"
     );
-    // Every workspace still finds the repository.
-    env.jj(&agent_moved, &["status"]);
-    env.jj(&outside, &["status"]);
+    // Every workspace still finds the repository, with Jujutsu and Git.
+    for workspace in [&main, &agent_moved, &outside] {
+        env.jj(workspace, &["status"]);
+        env.git(workspace, &["status"]);
+    }
+    let worktrees = env.git(&main, &["worktree", "list", "--porcelain"]);
+    assert!(
+        worktrees.contains(&format!("worktree {}\n", agent_moved.display())),
+        "{worktrees}"
+    );
 
     // Refreshing the cache keeps the workspaces.
     env.rt().arg("refresh-cache").assert().success();

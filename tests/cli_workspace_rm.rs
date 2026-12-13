@@ -73,17 +73,31 @@ fn workspace_add_to_existing_destination_fails() {
 }
 
 #[test]
-fn workspace_add_to_git_repository_fails() {
+fn workspace_of_git_repository_is_a_worktree() {
     let env = Env::new();
     let repo = env.clone("owner/repo", "git");
 
-    let assert = rt_in(&env, &repo, "workspace add", "").code(1);
+    rt_in(&env, &repo, "workspace add", "").success();
 
+    let agent = agent_path(&env, "owner/repo");
+    assert!(agent.join(".git").is_file());
+    let worktrees = env.git(&repo, &["worktree", "list", "--porcelain"]);
     assert!(
-        stderr(&assert).contains("not implemented"),
-        "{}",
-        stderr(&assert)
+        worktrees.contains(&format!("worktree {}\n", agent.display())),
+        "{worktrees}"
     );
+    let assert = env.rt().arg("list").assert().success();
+    assert_eq!(
+        common::sorted_lines(&stdout(&assert)),
+        [agent.display().to_string(), repo.display().to_string()]
+    );
+
+    rt_in(&env, &repo, "workspace rm --force", "").success();
+
+    assert!(!agent.exists());
+    assert!(!env.root.join("agent/example").exists());
+    let worktrees = env.git(&repo, &["worktree", "list", "--porcelain"]);
+    assert!(!worktrees.contains("agent"), "{worktrees}");
 }
 
 #[test]

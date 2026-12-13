@@ -226,7 +226,7 @@ impl VcsRepository for JujutsuVcs<'_> {
         &self,
         moves: &[(PathBuf, PathBuf)],
     ) -> Result<(), Box<dyn Error>> {
-        workspace::move_workspaces(self.workspace.path(), moves)
+        workspace::move_workspaces(self.workspace.path(), moves, self.colocated)
     }
 
     fn apply_config(

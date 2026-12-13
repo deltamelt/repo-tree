@@ -66,9 +66,11 @@ impl VersionControlSystem {
         }
 
         let is_jj = exists(dir, ".jj").0;
-        let (is_git_main, is_git_submodule) = exists(dir, ".git");
+        let (is_git_main, is_git_file) = exists(dir, ".git");
+        // A linked worktree has a `.git` file too.
+        let is_git_submodule = is_git_file && !git::worktree::is_linked(dir);
 
-        if is_git_main || is_git_submodule {
+        if is_git_main || is_git_file {
             if is_jj {
                 Some((Self::JujutsuGit, is_git_submodule))
             } else {
@@ -325,6 +327,14 @@ impl Move {
     }
 }
 
+/// Get the location of `path` after the moves.
+pub fn relocate(moves: &[Move], path: &Path) -> PathBuf {
+    moves
+        .iter()
+        .find_map(|m| m.relocate(path))
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Move directories, creating the parent directories of their destination.
 /// Stop at the first failure. Return the moves done, with canonical paths,
 /// and the failure if any, so that the caller can update what moved even
@@ -406,6 +416,28 @@ mod tests {
                 "{dirs:?} {files:?}"
             );
         }
+    }
+
+    #[test]
+    fn linked_worktree_is_not_a_submodule() {
+        let dir = tempfile::tempdir().expect("cannot create directory");
+        let admin = dir.path().join("main/.git/worktrees/ws");
+        let worktree = dir.path().join("ws");
+        fs::create_dir_all(&admin).expect("cannot create directory");
+        fs::write(admin.join("commondir"), "../..\n").expect("cannot write");
+        fs::create_dir_all(worktree.join(".jj")).expect("cannot create dir");
+        fs::write(worktree.join(".git"), "gitdir: ../main/.git/worktrees/ws\n")
+            .expect("cannot write");
+
+        assert_eq!(
+            VersionControlSystem::try_new(&worktree),
+            Some((VersionControlSystem::JujutsuGit, false))
+        );
+        fs::remove_dir_all(worktree.join(".jj")).expect("cannot remove");
+        assert_eq!(
+            VersionControlSystem::try_new(&worktree),
+            Some((VersionControlSystem::Git, false))
+        );
     }
 
     #[test]

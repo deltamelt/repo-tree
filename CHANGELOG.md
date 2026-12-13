@@ -110,6 +110,10 @@ None
 - **identity**: `oauth_client_id` can be the client ID of a GitHub App, whose
   tokens have the permissions of the app.
 - **utils**: The generated shell utils run `gh` through `rt gh`.
+- **workspace**: Git repositories get workspaces too, as Git worktrees:
+  `rt workspace add` and `rt workspace rm` create and remove them, and
+  refreshing the repositories cache prunes the worktrees whose directory was
+  deleted.
 
 ### Fixed bugs
 
@@ -262,6 +266,10 @@ None
   or that it is not checked out. These counts were computed from the main
   repository objects, which do not hold the submodule commits, and were never
   shown.
+- **workspace**: A Git worktree, which includes the workspaces Jujutsu creates
+  in a repository colocated with Git, is no longer taken for a submodule.
+  Moving such a workspace with `rt clean` keeps Git able to find its
+  repository too, not only Jujutsu.
 
 ## [0.2.0] - 2026-06-21
 

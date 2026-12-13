@@ -4,14 +4,14 @@ use std::error::Error;
 use std::fs::create_dir_all;
 use std::fs::read_to_string;
 use std::fs::write;
-use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
 use pathdiff::diff_paths;
 
-use super::super::Move;
 use super::super::VcsWorkspace;
+use super::super::git::worktree;
+use super::super::relocate;
 use super::super::rename_dirs;
 use super::command::JujutsuCommand;
 use super::get_jj_dir;
@@ -19,6 +19,7 @@ use super::get_repo_dir;
 use super::workspace_store::StoreEntry;
 use super::workspace_store::read_store;
 use super::workspace_store::write_store;
+use crate::utils::normalize;
 
 /// Name of the workspace Jujutsu creates with the repository.
 pub const DEFAULT_WORKSPACE: &str = "default";
@@ -114,32 +115,6 @@ pub fn forget_workspace(
         .status()
 }
 
-/// Resolve the `.` and `..` components of a path without accessing the
-/// filesystem: the directories may have moved.
-fn normalize(path: &Path) -> PathBuf {
-    let mut ret = PathBuf::new();
-
-    for component in path.components() {
-        match component {
-            Component::CurDir => (),
-            Component::ParentDir => {
-                ret.pop();
-            }
-            other => ret.push(other),
-        }
-    }
-
-    ret
-}
-
-/// Get the location of `path` after the moves.
-fn relocate(moves: &[Move], path: &Path) -> PathBuf {
-    moves
-        .iter()
-        .find_map(|m| m.relocate(path))
-        .unwrap_or_else(|| path.to_path_buf())
-}
-
 /// Path of `path` relative to `base`.
 fn relative(path: &Path, base: &Path) -> Result<PathBuf, Box<dyn Error>> {
     diff_paths(path, base).ok_or_else(|| {
@@ -160,10 +135,12 @@ fn relative(path: &Path, base: &Path) -> Result<PathBuf, Box<dyn Error>> {
 /// workspace in its workspace store, relative to the repository directory
 /// `.jj/repo`. Both are updated after the moves, for
 /// all the workspaces of the repository: moving the main workspace changes
-/// the paths relative to it too.
+/// the paths relative to it too. In a repository `colocated` with Git, the
+/// workspaces are Git worktrees too, whose links Git repairs.
 pub fn move_workspaces(
     workspace_path: &Path,
     moves: &[(PathBuf, PathBuf)],
+    colocated: bool,
 ) -> Result<(), Box<dyn Error>> {
     let repo_dir = get_repo_dir(&get_jj_dir(workspace_path))?.canonicalize()?;
     let main_root = repo_dir
@@ -204,12 +181,14 @@ pub fn move_workspaces(
         write_store(&store_dir, &entries)?;
     }
     roots.extend(done.into_iter().map(|m| m.to));
+    roots.sort();
+    roots.dedup();
 
     // The other workspaces point to the repository of the main one.
-    for root in roots {
-        let jj_dir = get_jj_dir(&root);
+    for root in &roots {
+        let jj_dir = get_jj_dir(root);
         let link = jj_dir.join("repo");
-        if root == main_root || !link.is_file() {
+        if *root == main_root || !link.is_file() {
             continue;
         }
         let target = relative(&repo_dir, &jj_dir)?;
@@ -219,6 +198,20 @@ pub fn move_workspaces(
         // Jujutsu reads the path as it is, without a final new line.
         if read_to_string(&link)? != target {
             write(&link, target)?;
+        }
+    }
+
+    if colocated {
+        let worktrees: Vec<PathBuf> = roots
+            .into_iter()
+            .filter(|root| {
+                // The link of a moved worktree may be broken: only check
+                // that it is one.
+                *root != main_root && root.join(".git").is_file()
+            })
+            .collect();
+        if !worktrees.is_empty() {
+            worktree::repair(&main_root, &worktrees)?;
         }
     }
 

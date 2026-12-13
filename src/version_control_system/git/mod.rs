@@ -4,6 +4,7 @@ pub mod config;
 pub mod prompt;
 mod status;
 pub mod submodules;
+pub mod worktree;
 use std::error::Error;
 use std::path::Path;
 use std::path::PathBuf;
@@ -32,7 +33,8 @@ pub fn get_remote_url_repo(
     repo: &git2::Repository,
 ) -> Result<(PathBuf, Option<String>), git2::Error> {
     Ok((
-        repo.path().join("config"),
+        // The configuration of a worktree is the one of the repository.
+        repo.commondir().join("config"),
         repo.find_remote("origin")
             .map_or(
                 match repo.remotes()?.get(0)? {
@@ -43,6 +45,18 @@ pub fn get_remote_url_repo(
             )
             .and_then(|r| r.url().ok().map(String::from)),
     ))
+}
+
+/// Get the root of the main worktree of the repository `root` belongs to.
+fn main_root(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let common_dir = worktree::common_dir(root)?;
+
+    Ok(common_dir
+        .parent()
+        .ok_or_else(|| {
+            format!("Unexpected Git directory {}", common_dir.display())
+        })?
+        .to_path_buf())
 }
 
 /// Interact with a Git repository.
@@ -71,7 +85,12 @@ impl VcsRepository for GitVcs<'_> {
     }
 
     fn get_workspace_store(&self) -> Result<Option<PathBuf>, Box<dyn Error>> {
-        Ok(None)
+        // Git adds an entry in this directory for each worktree. It only
+        // exists once a worktree has been added.
+        let worktrees =
+            worktree::common_dir(self.workspace.path())?.join("worktrees");
+
+        Ok(worktrees.is_dir().then_some(worktrees))
     }
 
     fn get_remotes(&self) -> Result<Vec<VcsRemote>, Box<dyn Error>> {
@@ -146,38 +165,44 @@ impl VcsRepository for GitVcs<'_> {
     }
 
     fn get_workspace(&self) -> Result<Option<VcsWorkspace>, Box<dyn Error>> {
-        Err(Box::new(NotImplementedError(
-            "Workspace / worktree interaction not for Git Version Control \
-             System"
-                .to_string(),
-        )))
+        // The main worktree has no name.
+        Ok(
+            worktree::name(self.workspace.path()).map(|name| VcsWorkspace {
+                name,
+                path: self.workspace.path().clone(),
+            }),
+        )
     }
 
     fn add_workspace(
         &self,
         _name: &str,
-        _destination: &Path,
+        destination: &Path,
     ) -> Result<(), Box<dyn Error>> {
-        Err(Box::new(NotImplementedError(
-            "Workspace / worktree interaction not for Git Version Control \
-             System"
-                .to_string(),
-        )))
+        worktree::add(self.workspace.path(), destination)
     }
 
-    fn remove_workspace(&self, _config: &Config) -> Result<(), Box<dyn Error>> {
-        Err(Box::new(NotImplementedError(
-            "Workspace / worktree interaction not for Git Version Control \
-             System"
-                .to_string(),
-        )))
+    fn remove_workspace(&self, config: &Config) -> Result<(), Box<dyn Error>> {
+        let path = self.workspace.path();
+
+        if !worktree::is_linked(path) {
+            return Err(format!(
+                "{} is the main worktree of the repository",
+                path.display()
+            )
+            .into());
+        }
+
+        worktree::remove(&main_root(path)?, path)?;
+        self.workspace.rm_empty_parents(config)?;
+
+        Ok(())
     }
 
     fn forget_missing_workspaces(
         &self,
     ) -> Result<Vec<VcsWorkspace>, Box<dyn Error>> {
-        // Workspaces are not supported, there is nothing to forget.
-        Ok(Vec::new())
+        worktree::prune(self.workspace.path())
     }
 
     fn identity_changes(
@@ -198,7 +223,24 @@ impl VcsRepository for GitVcs<'_> {
         &self,
         moves: &[(PathBuf, PathBuf)],
     ) -> Result<(), Box<dyn Error>> {
-        // Worktrees are not supported, a repository is a single directory.
-        super::rename_dirs(moves).1
+        // Read the worktrees before moving anything, from their former
+        // location.
+        let main_root = main_root(self.workspace.path())?;
+        let worktrees =
+            worktree::list(&worktree::common_dir(self.workspace.path())?)?;
+
+        let (done, result) = super::rename_dirs(moves);
+        if done.is_empty() || worktrees.is_empty() {
+            return result;
+        }
+
+        let main_root = super::relocate(&done, &main_root);
+        let paths: Vec<PathBuf> = worktrees
+            .iter()
+            .map(|w| super::relocate(&done, &w.path))
+            .collect();
+        worktree::repair(&main_root, &paths)?;
+
+        result
     }
 }
