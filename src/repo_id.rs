@@ -612,6 +612,8 @@ mod tests {
                 clone_url: None,
                 ssh_url: None,
                 description: None,
+                fork: false,
+                parent: None,
             })
         }
 

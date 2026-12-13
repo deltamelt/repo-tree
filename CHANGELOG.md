@@ -136,6 +136,9 @@ None
   search until its results, among which the repository to clone is selected.
   The argument is searched at once, `--host` selects the forge to start with,
   Tab switches forge. Only GitHub can be searched for now.
+- **clone**: Cloning a fork adds the repository it is a fork of as a remote
+  named after its owner, fetched, `origin` remaining the fork. Only GitHub
+  tells the forks for now.
 
 ### Fixed bugs
 
