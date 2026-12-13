@@ -159,6 +159,8 @@ None
 
 ### Fixed bugs
 
+- **identity**: The empty lines of a multi-line value of the Jujutsu
+  configuration of a repository are no longer lost when reading it.
 - Fix computation of the expected path of a local repository, to properly use
   the configuration values.
 - **rcd**: Fix bug when arguments contain -h anywhere within. The function was
