@@ -262,6 +262,7 @@ mod tests {
         logins.insert(
             "login",
             LoginToken {
+                forge: crate::forge::Forge::GitHub,
                 host: "github.com".to_string(),
                 client_id: "id".to_string(),
                 access_token: "login-token".to_string(),

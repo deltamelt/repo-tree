@@ -633,6 +633,25 @@ the device flow enabled. Its tokens get the permissions of the app instead of
 scopes, and only reach the organizations and repositories where the app is
 installed, rather than those which approved the OAuth app.
 
+#### Logging in to GitLab
+
+`rt identity login <name> --host gitlab.com` logs in to GitLab the same way,
+with the rt OAuth application of gitlab.com. A self-managed GitLab instance
+needs an OAuth application of yours: create it in the GitLab preferences
+(_Applications_), not confidential, with the scopes `api`, `read_repository`
+and `write_repository`, and set its ID in the configuration of the host:
+
+```toml
+[host.'gitlab.example.com']
+name = 'work'
+forge = 'GitLab'
+oauth_client_id = '<application ID>'
+```
+
+The token expires after 2 hours and is renewed when used, its refresh token does
+not expire. Forgejo forges cannot be logged in to: use a token created by hand
+in `secrets.toml`.
+
 #### GitHub CLI
 
 `rt gh` runs [`gh`](https://cli.github.com/) with the `api` token of the
