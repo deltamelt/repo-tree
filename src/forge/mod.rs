@@ -1,5 +1,6 @@
 //! Interaction with the different forges.
 pub mod github;
+mod rest;
 
 use std::collections::HashMap;
 use std::error::Error;
