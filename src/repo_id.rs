@@ -623,6 +623,14 @@ mod tests {
         ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
             Ok(Vec::new())
         }
+
+        async fn set_archived(
+            &self,
+            name: &str,
+            archived: bool,
+        ) -> Result<ForgeRepository, Box<dyn Error>> {
+            Err(format!("{name} cannot be set archived {archived}").into())
+        }
     }
 
     /// Access to forges answering for the repositories to be archived or

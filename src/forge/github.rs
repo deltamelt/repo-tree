@@ -4,6 +4,7 @@
 use std::error::Error;
 
 use async_trait::async_trait;
+use reqwest::Method;
 use serde::Deserialize;
 
 use super::ForgeApi;
@@ -101,6 +102,23 @@ impl ForgeApi for GitHubApi {
             )
             .await?
             .items)
+    }
+
+    async fn set_archived(
+        &self,
+        name: &str,
+        archived: bool,
+    ) -> Result<ForgeRepository, Box<dyn Error>> {
+        let (owner, repo) = split_name(name)?;
+
+        self.0
+            .send(
+                Method::PATCH,
+                &format!("repos/{owner}/{repo}"),
+                &[],
+                Some(&serde_json::json!({ "archived": archived })),
+            )
+            .await
     }
 }
 

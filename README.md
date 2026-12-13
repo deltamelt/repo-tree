@@ -77,6 +77,8 @@ Main features:
   - [x] Repository resolution, from a name to an actual location
         (`rt resolve`).
   - [x] Check and re-organize the Repo Tree (`rt clean`).
+  - [x] Archive a repository on its forge and in the Repo Tree (`rt archive`,
+        `rt unarchive`).
 - [x] Able to list all repositories within your configured directory (`rt
 list`).
 - Offer a way to interact globally with different types of repositories.
@@ -465,6 +467,17 @@ repository it is a fork of as a remote named after its owner, and fetches it:
 `upstream`. On GitLab, the remote is named after the direct group of the
 original project. Its URL has the form of the one of the fork, SSH or HTTPS.
 GitHub, GitLab and Forgejo forges tell the forks.
+
+### Archiving a repository
+
+`rt archive [REPO]` archives the repository, the current one by default, on its
+forge, then moves it to the `archive` tree-space; `rt unarchive` unarchives it
+and moves it back to `dev`. The forge is changed first, after confirmation
+(`--yes` skips it): `rt clean` follows the forge, so a repository it refused to
+archive is not moved. `--local` only moves the repository, `--dry-run` prints
+what would be done. On a host whose forge `rt` cannot ask, the repository is
+only moved. An archived repository keeps only its main workspace: remove the
+other ones first, `rt archive` refuses before changing the forge.
 
 ### Configuring `rt todo` command
 
