@@ -40,14 +40,14 @@ fn todo_helper_completes_the_todo_command() {
 }
 
 #[test]
-fn utils_are_only_generated_for_zsh() {
+fn utils_are_not_generated_for_elvish() {
     let env = common::Env::new();
 
-    let assert = env.rt().env("COMPLETE", "bash").assert().success();
+    let assert = env.rt().env("COMPLETE", "elvish").assert().success();
 
     assert!(
         common::stderr(&assert)
-            .contains("Utils generation not implemented yet for shell bash"),
+            .contains("Utils generation not implemented yet for shell elvish"),
         "{}",
         common::stderr(&assert)
     );

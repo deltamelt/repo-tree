@@ -724,8 +724,9 @@ The completion will also generate some shell utils with their autocompletion:
     repository through `fzf` interface.
   - A valid repository identifier.
   - The value `-` which will let you go to the previous repository you were
-    into if there is one. For that feature to work you need to enable the
-    `precmd_functions`.
+    into if there is one. For that feature to work in zsh you need to enable
+    the `precmd_functions`; in bash, the utils add themselves to
+    `PROMPT_COMMAND`.
 - `gtr`: Go To repository Root. This function allow you to jump to the root of
   the current repository. If you are in a submodule, and already at the root
   it will jump to the root of the repository containing the submodule.
@@ -742,14 +743,14 @@ Zsh
 echo "source <(COMPLETE=zsh rt)" >> ~/.zshrc
 ```
 
-> [!NOTE]
-> For the following shells, the utils are not generated yet.
-
 Bash
 
 ```bash
 echo "source <(COMPLETE=bash rt)" >> ~/.bashrc
 ```
+
+> [!NOTE]
+> For the following shells, the utils are not generated yet.
 
 Elvish
 

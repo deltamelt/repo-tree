@@ -1,4 +1,5 @@
 //! Environment function completions.
+mod bash;
 use std::env::args_os;
 use std::env::current_dir;
 use std::env::var_os;
@@ -13,6 +14,20 @@ use clap_complete::Shell;
 use indoc::indoc;
 
 use crate::cli::Args;
+
+/// Help of `rcd`, the same in every shell.
+const RCD_HELP: &[&str] = &[
+    "Resolve the name of a repository and cd in its location",
+    "",
+    "Usage: rcd [REPO_ID]",
+    "",
+    "Arguments:",
+    "  [REPO_ID]  Repository identifier to resolve, if not provided, and",
+    "             fzf is installed, you will be asked using fzf to select",
+    "             the repository. If you provide the - as repository",
+    "             identifier then we will cd to the previous repository you",
+    "             were in if there is one.",
+];
 
 /// Generate a completer for aliases which forces some arguments to rt.
 fn generate_sub_completer(
@@ -313,6 +328,7 @@ pub fn complete_utils(
     // representation of a Shell enum value.
     match shell {
         Shell::Zsh => complete_utils_zsh(var, completer, &mut buf)?,
+        Shell::Bash => bash::complete_utils(var, completer, &mut buf)?,
         shell => {
             eprintln!("Utils generation not implemented yet for shell {shell}");
         }
