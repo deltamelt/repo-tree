@@ -1,5 +1,6 @@
 //! Environment function completions.
 mod bash;
+mod fish;
 use std::env::args_os;
 use std::env::current_dir;
 use std::env::var_os;
@@ -329,6 +330,7 @@ pub fn complete_utils(
     match shell {
         Shell::Zsh => complete_utils_zsh(var, completer, &mut buf)?,
         Shell::Bash => bash::complete_utils(var, completer, &mut buf)?,
+        Shell::Fish => fish::complete_utils(completer, &mut buf)?,
         shell => {
             eprintln!("Utils generation not implemented yet for shell {shell}");
         }
@@ -350,7 +352,12 @@ pub fn complete() {
         .try_complete(args_os(), current_dir.as_deref())
         .unwrap_or_else(|e| e.exit())
     {
-        let succeeded = var_os("_CLAP_COMPLETE_INDEX").is_some()
+        // As clap, completing when words to complete follow `--`, registering
+        // otherwise: only the registration generates the utils. Not every
+        // shell sets `_CLAP_COMPLETE_INDEX`, fish does not.
+        let completing =
+            args_os().skip_while(|arg| arg != "--").nth(1).is_some();
+        let succeeded = completing
             || shell
                 .ok_or_else(|| {
                     Error::other(format!("unsupported shell in {var}"))

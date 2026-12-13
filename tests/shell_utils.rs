@@ -151,3 +151,116 @@ fn bash_repo_clone_goes_to_the_clone() {
         stderr(&assert)
     );
 }
+
+/// Run `script` in fish after loading the utils, and get its output.
+fn fish(env: &Env, script: &str) -> String {
+    let assert = env
+        .shell("fish", &format!("COMPLETE=fish rt | source\n{script}"))
+        .assert();
+    let output = assert.get_output();
+    assert!(output.status.success(), "{}", stderr(&assert));
+    stdout(&assert)
+}
+
+#[test]
+fn fish_utils_are_valid() {
+    let env = Env::new();
+
+    env.shell(
+        "fish",
+        "COMPLETE=fish rt > utils.fish && fish --no-execute utils.fish",
+    )
+    .assert()
+    .success();
+}
+
+#[test]
+fn completing_does_not_print_the_utils() {
+    let env = env();
+
+    // As the completion of fish runs rt, without `_CLAP_COMPLETE_INDEX`.
+    let assert = env
+        .rt()
+        .env("COMPLETE", "fish")
+        .args(["--", "rt", "resolve", "rock"])
+        .assert()
+        .success();
+
+    let out = stdout(&assert);
+    // fish filters the candidates itself.
+    assert!(out.lines().any(|line| line.starts_with("rocket")), "{out}");
+    assert!(!out.contains("function"), "{out}");
+}
+
+#[test]
+fn fish_rcd_goes_to_the_repository() {
+    let env = env();
+
+    assert_eq!(
+        fish(&env, "rcd rocket && pwd"),
+        format!("{}\n", env.dev_workspace("owner/rocket").display())
+    );
+}
+
+#[test]
+fn fish_rcd_fails_on_unknown_repository() {
+    let env = env();
+
+    env.shell("fish", "COMPLETE=fish rt | source\nrcd unknown")
+        .assert()
+        .failure();
+}
+
+#[test]
+fn fish_rcd_goes_back_to_the_previous_repository() {
+    let env = env();
+
+    // The prompt runs `_update_repo_root`.
+    let out = fish(
+        &env,
+        "rcd rocket && _update_repo_root && rcd pocket && _update_repo_root \
+         && rcd - && pwd",
+    );
+
+    assert_eq!(
+        out,
+        format!("{}\n", env.dev_workspace("owner/rocket").display())
+    );
+}
+
+#[test]
+fn fish_gtr_goes_to_the_root() {
+    let env = env();
+    let root = env.dev_workspace("owner/rocket");
+    std::fs::create_dir_all(root.join("sub/dir")).expect("cannot create dirs");
+
+    assert_eq!(
+        fish(
+            &env,
+            &format!("cd '{}/sub/dir' && gtr && pwd", root.display())
+        ),
+        format!("{}\n", root.display())
+    );
+}
+
+#[test]
+fn fish_rcd_completes_the_repositories() {
+    let env = env();
+
+    let out = fish(&env, "complete --do-complete 'rcd rock'");
+
+    assert!(out.lines().any(|line| line.starts_with("rocket")), "{out}");
+    assert!(!out.lines().any(|line| line.starts_with("pocket")), "{out}");
+}
+
+#[test]
+fn fish_repo_clone_goes_to_the_clone() {
+    let env = Env::new();
+    let url = env.bare_remote("owner/repo");
+
+    assert!(
+        fish(&env, &format!("repo-clone --vcs git '{url}' && pwd")).ends_with(
+            &format!("{}\n", env.dev_workspace("owner/repo").display())
+        )
+    );
+}
