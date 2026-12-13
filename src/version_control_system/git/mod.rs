@@ -127,6 +127,19 @@ impl VcsRepository for GitVcs<'_> {
             .collect())
     }
 
+    fn add_remote(&self, name: &str, url: &str) -> Result<(), Box<dyn Error>> {
+        GitCommand::repo(self.workspace.path())?
+            .arg("remote")
+            .arg("add")
+            .arg(name)
+            .arg(url)
+            .status()?;
+        GitCommand::repo(self.workspace.path())?
+            .arg("fetch")
+            .arg(name)
+            .status()
+    }
+
     fn set_remote_url(
         &self,
         name: &str,

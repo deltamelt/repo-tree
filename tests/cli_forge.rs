@@ -315,6 +315,133 @@ fn clone_searches_the_forge_on_enter_only() {
     assert_eq!(requests[1].path, "/search/repositories?q=repo&per_page=50");
 }
 
+/// Answer of the API for the repository `owner/repo`, fork of
+/// `upstream/repo`.
+const FORK: &str = r#"{"full_name": "owner/repo", "archived": false,
+    "fork": true, "parent": {"full_name": "upstream/repo"}}"#;
+
+/// Clone the fork `owner/repo` of `upstream/repo` from its URL with `vcs`,
+/// and check the forge was asked about it once. Returns the clone.
+fn clone_fork(env: &Env, vcs: &str) -> std::path::PathBuf {
+    configure_token(env);
+    let url = env.bare_remote("owner/repo");
+    env.bare_remote("upstream/repo");
+    let server = FakeServer::start(&[FORK]);
+
+    let assert = env
+        .rt()
+        .env("RT_GITHUB_API_URL", &server.url)
+        .args(["clone", "--vcs", vcs, &url])
+        .assert()
+        .success();
+
+    assert!(
+        stderr(&assert).contains(
+            "owner/repo is a fork of upstream/repo, added as the remote \
+             upstream"
+        ),
+        "{}",
+        stderr(&assert)
+    );
+    let requests = server.received();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/repos/owner/repo");
+    env.dev_workspace("owner/repo")
+}
+
+#[test]
+fn git_clone_of_a_fork_adds_its_parent_as_remote() {
+    let env = Env::new();
+
+    let clone = clone_fork(&env, "git");
+
+    assert_eq!(
+        env.git(&clone, &["remote", "get-url", "origin"]).trim(),
+        Env::remote_url("owner/repo")
+    );
+    assert_eq!(
+        env.git(&clone, &["remote", "get-url", "upstream"]).trim(),
+        Env::remote_url("upstream/repo")
+    );
+    // The parent is fetched.
+    env.git(&clone, &["rev-parse", "--verify", "upstream/main"]);
+}
+
+#[test]
+fn jj_clone_of_a_fork_adds_its_parent_as_remote() {
+    let env = Env::new();
+
+    let clone = clone_fork(&env, "jujutsu-git");
+
+    assert_eq!(
+        env.jj(&clone, &["git", "remote", "list"]),
+        format!(
+            "origin {}\nupstream {}\n",
+            Env::remote_url("owner/repo"),
+            Env::remote_url("upstream/repo")
+        )
+    );
+    // The parent is fetched.
+    env.jj(&clone, &["log", "-r", "main@upstream"]);
+}
+
+#[test]
+fn clone_of_a_repository_which_is_no_fork_adds_no_remote() {
+    let env = Env::new();
+    configure_token(&env);
+    let url = env.bare_remote("owner/repo");
+    let answer = repository(false);
+    let server = FakeServer::start(&[&answer]);
+
+    env.rt()
+        .env("RT_GITHUB_API_URL", &server.url)
+        .args(["clone", "--vcs", "git", &url])
+        .assert()
+        .success();
+
+    assert_eq!(
+        env.git(&env.dev_workspace("owner/repo"), &["remote"])
+            .trim(),
+        "origin"
+    );
+    server.received();
+}
+
+#[test]
+fn clone_of_a_fork_found_by_the_search_adds_its_parent_as_remote() {
+    let env = Env::new();
+    configure_token(&env);
+    let url = env.bare_remote("owner/repo");
+    env.bare_remote("upstream/repo");
+    let found = format!(
+        r#"{{"total_count": 1, "items": [{{"full_name": "owner/repo",
+            "fork": true, "ssh_url": "{url}"}}]}}"#
+    );
+    let server = FakeServer::start(&[&found, FORK]);
+
+    let mut tty = env.rt_tty(
+        &["clone", "--vcs", "git", "repo"],
+        &[("RT_GITHUB_API_URL", &server.url)],
+    );
+    tty.wait_for("owner/repo [fork]");
+    tty.send("\r");
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    assert_eq!(
+        env.git(
+            &env.dev_workspace("owner/repo"),
+            &["remote", "get-url", "upstream"]
+        )
+        .trim(),
+        Env::remote_url("upstream/repo")
+    );
+    // The search does not tell the parent: the fork is asked for.
+    let requests = server.received();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, "/repos/owner/repo");
+}
+
 #[test]
 fn clone_refuses_hosts_it_cannot_search() {
     let env = Env::new();

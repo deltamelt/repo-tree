@@ -110,6 +110,22 @@ impl VcsRepository for JujutsuVcs<'_> {
         git::get_remotes(self.workspace.path())
     }
 
+    fn add_remote(&self, name: &str, url: &str) -> Result<(), Box<dyn Error>> {
+        command::JujutsuCommand::repo(self.workspace.path())?
+            .arg("git")
+            .arg("remote")
+            .arg("add")
+            .arg(name)
+            .arg(url)
+            .status()?;
+        command::JujutsuCommand::repo(self.workspace.path())?
+            .arg("git")
+            .arg("fetch")
+            .arg("--remote")
+            .arg(name)
+            .status()
+    }
+
     fn set_remote_url(
         &self,
         name: &str,

@@ -45,6 +45,13 @@ pub struct ForgeRepository {
     /// Description of the repository.
     #[serde(default)]
     pub description: Option<String>,
+    /// Whether the repository is a fork.
+    #[serde(default)]
+    pub fork: bool,
+    /// Repository it is a fork of. The search answers of GitHub tell whether
+    /// a repository is a fork, but not of which one.
+    #[serde(default)]
+    pub parent: Option<Box<ForgeRepository>>,
 }
 
 /// All possible interactions we want to have with a forge API.
@@ -210,7 +217,8 @@ impl Forges {
 
     /// Search the repositories of the forge of `host` matching `query`, with
     /// the API token the identities use for the host itself. The answers are
-    /// kept, so that getting one of them asks the forge no more.
+    /// kept, so that getting one of them asks the forge no more, except for
+    /// the forks.
     pub async fn search(
         &mut self,
         ui: &Ui<'_>,
@@ -225,7 +233,8 @@ impl Forges {
             .await
             .map_err(|err| format!("Unable to search {host}: {err}"))?;
 
-        for repository in &repositories {
+        // The forks are asked for again, to know their parent.
+        for repository in repositories.iter().filter(|found| !found.fork) {
             self.repositories.insert(
                 (host.to_string(), repository.full_name.clone()),
                 repository.clone(),
