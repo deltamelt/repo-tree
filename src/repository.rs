@@ -109,9 +109,16 @@ impl Workspace {
     /// up to the tree-space directory containing it (or the repo tree root for
     /// a workspace outside any tree-space).
     pub fn rm(&self, config: &Config) -> io::Result<()> {
-        let root = self.path();
-        remove_dir_all(root)?;
+        remove_dir_all(self.path())?;
+        self.rm_empty_parents(config)?;
 
+        Ok(())
+    }
+
+    /// Remove the parent directories of the workspace left empty, up to the
+    /// tree-space directory containing it (or the repo tree root for a
+    /// workspace outside any tree-space).
+    pub fn rm_empty_parents(&self, config: &Config) -> io::Result<()> {
         let stop = match self {
             Self::Tree(tree_space, _) => {
                 config.root.join(tree_space.category(config).dir_name())
@@ -119,7 +126,7 @@ impl Workspace {
             Self::Other(_) => config.root.clone(),
         };
 
-        remove_empty_parents(root, &stop)?;
+        remove_empty_parents(self.path(), &stop)?;
 
         Ok(())
     }
