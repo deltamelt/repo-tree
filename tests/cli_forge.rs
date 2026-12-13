@@ -18,18 +18,30 @@ fn repository(archived: bool) -> String {
 
 /// Configure the test host as a GitHub forge, with `extra` configuration.
 fn configure_forge(env: &Env, extra: &str) {
+    configure_forge_of(env, "GitHub", extra);
+}
+
+/// Configure the test host as a `forge`, with `extra` configuration.
+fn configure_forge_of(env: &Env, forge: &str, extra: &str) {
     env.write_raw_config(&format!(
         "root = '{}'\n\n[host.'{HOST}']\nname = 'example'\nforge = \
-         'GitHub'\n\n[repository]\nignore = []\nextend_ignore = []\n\n{extra}",
+         '{forge}'\n\n[repository]\nignore = []\nextend_ignore = []\n\n{extra}",
         env.root.display()
     ));
 }
 
-/// Configure an identity using the API token `api` for the test host, and
-/// write that token in the secrets file.
+/// Configure the test host as a GitHub forge, and an identity using the
+/// API token `api` for it, and write that token in the secrets file.
 fn configure_token(env: &Env) {
-    configure_forge(
+    configure_token_of(env, "GitHub");
+}
+
+/// Configure the test host as a `forge`, and an identity using the API
+/// token `api` for it, and write that token in the secrets file.
+fn configure_token_of(env: &Env, forge: &str) {
+    configure_forge_of(
         env,
+        forge,
         &format!(
             "[identities.default]\nname = 'Name'\nemail = \
              'name@example.test'\ntokens.'{HOST}' = {{ api = 'api' }}\n"
@@ -449,9 +461,157 @@ fn clone_refuses_hosts_it_cannot_search() {
 
     let assert = env
         .rt()
-        .args(["clone", "--host", "gitlab.com", "repo"])
+        .args(["clone", "--host", "bitbucket.org", "repo"])
         .assert()
         .failure();
 
-    assert!(stderr(&assert).contains("cannot search the forge of gitlab.com"));
+    assert!(
+        stderr(&assert).contains("cannot search the forge of bitbucket.org")
+    );
+}
+
+/// Answer of the GitLab API for the project `group/repo`, archived or not,
+/// with `extra` fields.
+fn gitlab_project(archived: bool, extra: &str) -> String {
+    format!(
+        r#"{{"id": 1, "path_with_namespace": "group/repo",
+            "archived": {archived}{extra}}}"#
+    )
+}
+
+#[test]
+fn archived_gitlab_project_moves_to_the_archive() {
+    let env = Env::new();
+    configure_token_of(&env, "GitLab");
+    let repo = env.dev_workspace("group/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("group/repo")));
+    let answer = gitlab_project(true, "");
+    let server = FakeServer::start(&[&answer]);
+
+    let assert = env
+        .rt()
+        .env("RT_GITLAB_API_URL", &server.url)
+        .args(["clean", "--dry-run"])
+        .assert()
+        .success();
+
+    let out = stdout(&assert);
+    assert!(
+        out.contains(&format!(
+            "- group/repo: {} => {}",
+            repo.display(),
+            env.root.join("archive/example/group/repo").display()
+        )),
+        "{out}\n{}",
+        stderr(&assert)
+    );
+    let requests = server.received();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/projects/group%2Frepo");
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer secret-api-token")
+    );
+}
+
+#[test]
+fn renamed_gitlab_project_follows_the_forge() {
+    let env = Env::new();
+    configure_token_of(&env, "GitLab");
+    let repo = env.dev_workspace("old/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("old/repo")));
+    let server = FakeServer::start(&[r#"{"id": 1,
+        "path_with_namespace": "group/sub/repo", "archived": false}"#]);
+
+    env.rt()
+        .env("RT_GITLAB_API_URL", &server.url)
+        .arg("clean")
+        .assert()
+        .success();
+
+    let moved = env.dev_workspace("group/sub/repo");
+    assert_eq!(
+        env.git(&moved, &["remote", "get-url", "origin"]).trim(),
+        Env::remote_url("group/sub/repo")
+    );
+    assert_eq!(server.received()[0].path, "/projects/old%2Frepo");
+}
+
+#[test]
+fn clone_searches_gitlab() {
+    let env = Env::new();
+    configure_token_of(&env, "GitLab");
+    let url = env.bare_remote("group/repo");
+    let found = format!(
+        "[{}]",
+        gitlab_project(
+            false,
+            &format!(r#", "description": "", "ssh_url_to_repo": "{url}""#)
+        )
+    );
+    let server = FakeServer::start(&[&found]);
+
+    let mut tty = env.rt_tty(
+        &["clone", "--vcs", "git", "group/re"],
+        &[("RT_GITLAB_API_URL", &server.url)],
+    );
+    tty.wait_for("> group/repo");
+    tty.send("\r");
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    assert_eq!(
+        env.git(
+            &env.dev_workspace("group/repo"),
+            &["remote", "get-url", "origin"]
+        )
+        .trim(),
+        url
+    );
+    let requests = server.received();
+    assert_eq!(
+        requests[0].path,
+        "/groups/group/projects?search=re&include_subgroups=true&\
+         order_by=last_activity_at&per_page=50"
+    );
+}
+
+#[test]
+fn clone_of_a_gitlab_fork_adds_its_parent_as_remote() {
+    let env = Env::new();
+    configure_token_of(&env, "GitLab");
+    let url = env.bare_remote("group/repo");
+    env.bare_remote("group/upstream/repo");
+    let answer = gitlab_project(
+        false,
+        r#", "forked_from_project":
+            {"path_with_namespace": "group/upstream/repo"}"#,
+    );
+    let server = FakeServer::start(&[&answer]);
+
+    let assert = env
+        .rt()
+        .env("RT_GITLAB_API_URL", &server.url)
+        .args(["clone", "--vcs", "git", &url])
+        .assert()
+        .success();
+
+    // Named after the direct namespace of the parent.
+    assert!(
+        stderr(&assert).contains(
+            "group/repo is a fork of group/upstream/repo, added as the remote \
+             upstream"
+        ),
+        "{}",
+        stderr(&assert)
+    );
+    assert_eq!(
+        env.git(
+            &env.dev_workspace("group/repo"),
+            &["remote", "get-url", "upstream"]
+        )
+        .trim(),
+        Env::remote_url("group/upstream/repo")
+    );
+    server.received();
 }

@@ -10,7 +10,6 @@ use clap_complete::ArgValueCompleter;
 use clap_complete::CompletionCandidate;
 
 use crate::config::Config;
-use crate::forge::Forge;
 use crate::forge::Forges;
 use crate::repo_id::RepoId;
 use crate::repo_tree::RepoTree;
@@ -65,8 +64,11 @@ async fn add_parent_remote(
     else {
         return Ok(());
     };
-    let (owner, _) = parent
-        .split_once('/')
+    // The direct namespace: the last group of a GitLab path, as remote names
+    // with slashes are awkward.
+    let owner = parent
+        .rsplit_once('/')
+        .and_then(|(namespace, _)| namespace.rsplit('/').next())
         .ok_or_else(|| format!("{parent} is not of the form owner/name"))?;
     let url = repo_id
         .renamed(&parent)?
@@ -157,15 +159,19 @@ async fn do_clone(
     Ok(())
 }
 
-/// Hosts which forge rt can search.
-fn searchable_hosts(config: &Config) -> Vec<&str> {
+/// Hosts which forge rt can search, with the hint on the queries of the
+/// forge.
+fn searchable_hosts(config: &Config) -> Vec<(&str, &'static str)> {
     config
         .remote_hosts
         .iter()
-        .filter(|(_, host)| {
-            host.info.forge.as_ref().is_some_and(Forge::has_api)
+        .filter_map(|(url, host)| {
+            host.info
+                .forge
+                .as_ref()
+                .filter(|forge| forge.has_api())
+                .map(|forge| (url.as_str(), forge.search_hint()))
         })
-        .map(|(url, _)| url.as_str())
         .collect()
 }
 
@@ -178,36 +184,45 @@ fn complete_host(current: &OsStr) -> Vec<CompletionCandidate> {
 
     searchable_hosts(&config)
         .into_iter()
-        .filter(|host| host.starts_with(current.as_ref()))
-        .map(CompletionCandidate::new)
+        .filter(|(host, _)| host.starts_with(current.as_ref()))
+        .map(|(host, _)| CompletionCandidate::new(host))
         .collect()
 }
 
-/// Get the hosts to search and the index of the one to start with: the
-/// given one if rt can search it, the first one otherwise.
+/// Get the hosts to search, with the hint on the queries of their forge,
+/// and the index of the one to start with: the given one if rt can search
+/// it, the first one otherwise.
 fn hosts_to_search(
     config: &Config,
     host: Option<String>,
-) -> Result<(Vec<String>, usize), Box<dyn Error>> {
+) -> Result<(Vec<search_view::SearchHost>, usize), Box<dyn Error>> {
     let hosts = searchable_hosts(config);
+    let names: Vec<&str> = hosts.iter().map(|(host, _)| *host).collect();
 
     let index = match host {
         Some(host) => hosts
             .iter()
-            .position(|searchable| *searchable == host)
+            .position(|(searchable, _)| *searchable == host)
             .ok_or_else(|| {
-            format!(
-                "rt cannot search the forge of {host}, only the ones of: {}",
-                hosts.join(", ")
-            )
-        })?,
+                format!(
+                    "rt cannot search the forge of {host}, only the ones of: \
+                     {}",
+                    names.join(", ")
+                )
+            })?,
         None if hosts.is_empty() => {
             return Err("No configured host has a forge rt can search".into());
         }
         None => 0,
     };
 
-    Ok((hosts.into_iter().map(ToString::to_string).collect(), index))
+    Ok((
+        hosts
+            .into_iter()
+            .map(|(host, hint)| (host.to_string(), hint))
+            .collect(),
+        index,
+    ))
 }
 
 /// Host and lowercase name of the repositories of the repo tree, to tell
