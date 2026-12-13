@@ -1,5 +1,6 @@
 //! Interaction with the different forges.
 pub mod github;
+pub mod gitlab;
 mod rest;
 
 use std::collections::HashMap;
@@ -87,7 +88,20 @@ impl Forge {
 
     /// Find out if rt can interact with the API of the forge.
     pub fn has_api(&self) -> bool {
-        matches!(self, Self::GitHub)
+        matches!(self, Self::GitHub | Self::GitLab)
+    }
+
+    /// Hint on the queries the search of the forge takes.
+    pub fn search_hint(&self) -> &'static str {
+        match self {
+            Self::GitHub => {
+                "GitHub search syntax, empty to list your repositories"
+            }
+            Self::GitLab => "Project name or path, empty to list your projects",
+            Self::Forgejo | Self::Bitbucket => {
+                "Repository name, empty to list your repositories"
+            }
+        }
     }
 
     /// Get the struct implementing the `ForgeApi` for the forge at `host`,
@@ -99,7 +113,8 @@ impl Forge {
     ) -> Result<Box<dyn ForgeApi>, Box<dyn Error>> {
         match self {
             Self::GitHub => Ok(Box::new(github::GitHubApi::new(host, token)?)),
-            Self::GitLab | Self::Forgejo | Self::Bitbucket => {
+            Self::GitLab => Ok(Box::new(gitlab::GitLabApi::new(host, token)?)),
+            Self::Forgejo | Self::Bitbucket => {
                 Err(Box::new(UnimplementedForgeApi(format!("{self:?}"))))
             }
         }

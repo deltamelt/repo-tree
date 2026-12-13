@@ -139,6 +139,9 @@ None
 - **clone**: Cloning a fork adds the repository it is a fork of as a remote
   named after its owner, fetched, `origin` remaining the fork. Only GitHub
   tells the forks for now.
+- **forge**: GitLab forges are asked as GitHub ones, with the API token of the
+  identity: archive state, renames, `rt clone` search and fork parent. A
+  search `group/term` searches `term` within the group.
 
 ### Fixed bugs
 

@@ -50,6 +50,10 @@ const TICK: Duration = Duration::from_millis(80);
 /// Frames of the spinner showing a search in progress.
 const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
+/// A host which forge can be searched, with the hint on the queries of the
+/// forge.
+pub type SearchHost = (String, &'static str);
+
 /// A repository found on the forge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -111,8 +115,9 @@ enum Status {
 
 /// State of the search view.
 pub struct SearchView {
-    /// Hosts which forge can be searched.
-    hosts: Vec<String>,
+    /// Hosts which forge can be searched, with the hint on the queries of
+    /// their forge.
+    hosts: Vec<SearchHost>,
     /// Index in `hosts` of the host searched.
     host: usize,
     /// Query being typed.
@@ -134,7 +139,7 @@ pub struct SearchView {
 impl SearchView {
     /// Build the view searching the forge of `hosts[host]` (`hosts` is not
     /// empty) starting with `query`.
-    pub fn new(hosts: Vec<String>, host: usize, query: &str) -> Self {
+    pub fn new(hosts: Vec<SearchHost>, host: usize, query: &str) -> Self {
         Self {
             hosts,
             host,
@@ -150,7 +155,7 @@ impl SearchView {
 
     /// Host of the forge searched.
     fn host(&self) -> &str {
-        &self.hosts[self.host]
+        &self.hosts[self.host].0
     }
 
     /// Ask for the search of the query typed, and show its progress.
@@ -337,7 +342,7 @@ impl SearchView {
         let inner = block.inner(area);
 
         let hint = Span::styled(
-            "GitHub search syntax, empty to list your repositories",
+            self.hosts[self.host].1,
             Style::new().add_modifier(Modifier::DIM),
         );
         let line = if self.query.is_empty() {
@@ -597,7 +602,7 @@ pub async fn run(
     ui: &Ui<'_>,
     config: &Config,
     forges: &mut Forges,
-    hosts: Vec<String>,
+    hosts: Vec<SearchHost>,
     host: usize,
     query: &str,
     cloned: &HashSet<(String, String)>,
@@ -683,6 +688,14 @@ mod tests {
 
     use super::*;
 
+    /// Hosts to search named `names`.
+    fn hosts(names: &[&str]) -> Vec<SearchHost> {
+        names
+            .iter()
+            .map(|name| ((*name).to_string(), "Hint"))
+            .collect()
+    }
+
     /// Press of the key `code`.
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -730,7 +743,7 @@ mod tests {
 
     #[test]
     fn typing_does_not_search_until_enter() {
-        let mut view = SearchView::new(vec!["github.com".into()], 0, "");
+        let mut view = SearchView::new(hosts(&["github.com"]), 0, "");
 
         type_text(&mut view, "tree");
         assert!(!view.is_searching());
@@ -748,7 +761,7 @@ mod tests {
 
     #[test]
     fn query_editing() {
-        let mut view = SearchView::new(vec!["github.com".into()], 0, "rpo");
+        let mut view = SearchView::new(hosts(&["github.com"]), 0, "rpo");
 
         view.on_key(key(KeyCode::Left));
         view.on_key(key(KeyCode::Left));
@@ -764,7 +777,7 @@ mod tests {
 
     #[test]
     fn results_are_selected_and_cloned() {
-        let mut view = SearchView::new(vec!["github.com".into()], 0, "repo");
+        let mut view = SearchView::new(hosts(&["github.com"]), 0, "repo");
         view.search();
 
         view.searched(Ok(vec![found("owner/one"), found("owner/two")]));
@@ -784,7 +797,7 @@ mod tests {
 
     #[test]
     fn typing_in_the_results_edits_the_query() {
-        let mut view = SearchView::new(vec!["github.com".into()], 0, "repo");
+        let mut view = SearchView::new(hosts(&["github.com"]), 0, "repo");
         view.search();
         view.searched(Ok(vec![found("owner/one")]));
 
@@ -801,7 +814,7 @@ mod tests {
 
     #[test]
     fn search_is_canceled_by_escape() {
-        let mut view = SearchView::new(vec!["github.com".into()], 0, "repo");
+        let mut view = SearchView::new(hosts(&["github.com"]), 0, "repo");
         view.search();
 
         assert_eq!(view.on_key(key(KeyCode::Esc)), Action::Cancel);
@@ -811,7 +824,7 @@ mod tests {
 
     #[test]
     fn failure_is_shown() {
-        let mut view = SearchView::new(vec!["github.com".into()], 0, "repo");
+        let mut view = SearchView::new(hosts(&["github.com"]), 0, "repo");
         view.search();
 
         view.searched(Err("API rate limit exceeded".into()));
@@ -823,7 +836,7 @@ mod tests {
     #[test]
     fn tab_switches_the_forge() {
         let mut view = SearchView::new(
-            vec!["github.com".into(), "github.example".into()],
+            hosts(&["github.com", "github.example"]),
             0,
             "repo",
         );

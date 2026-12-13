@@ -573,7 +573,7 @@ mod tests {
     fn expected_tree_exact_without_forge_api_hints_and_uses_dev() {
         let config = Config::test_default();
         let mut ui = Ui::new(&config);
-        let id = RepoId::from_remote_url("https://gitlab.com/foo/bar")
+        let id = RepoId::from_remote_url("https://bitbucket.org/foo/bar")
             .expect("valid URL");
         let mut forges = Forges::default();
 
