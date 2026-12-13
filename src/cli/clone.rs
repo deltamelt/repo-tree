@@ -37,7 +37,7 @@ async fn do_clone(
     let location = repo_id
         .expected_tree(ui, config, None, force_tree.into())
         .await?
-        .repo_location(config, repo_id)?;
+        .workspace_location(config, repo_id, None)?;
 
     if location.exists() {
         if let Some((current_vcs, _)) = VersionControlSystem::try_new(&location)
@@ -75,7 +75,7 @@ async fn do_clone(
             .expect("Remote URL provided by the CLI")
             .url;
 
-        vcs.get_repo(&Workspace::Other(location.clone()))
+        vcs.get_repo(&Workspace::new(None, location.clone(), None))
             .clone(remote_url, config.identities.resolve(repo_id).as_ref())?;
     }
 

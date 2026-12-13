@@ -28,7 +28,7 @@ fn clone_with_each_version_control_system() {
             .assert()
             .success();
 
-        let location = env.dev_path(&name);
+        let location = env.dev_workspace(&name);
         assert_eq!(last_line(&stdout(&assert)), location.display().to_string());
         for marker in markers {
             assert!(location.join(marker).is_dir(), "{vcs}: {marker}");
@@ -48,8 +48,8 @@ fn clone_uses_the_configured_default_vcs() {
 
     env.rt().args(["clone", &url]).assert().success();
 
-    assert!(env.dev_path("owner/repo/.git").is_dir());
-    assert!(!env.dev_path("owner/repo/.jj").exists());
+    assert!(env.dev_workspace("owner/repo").join(".git").is_dir());
+    assert!(!env.dev_workspace("owner/repo").join(".jj").exists());
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn clone_initializes_git_submodules() {
         .assert()
         .success();
 
-    assert!(env.dev_path("owner/main/sub/README").is_file());
+    assert!(env.dev_workspace("owner/main").join("sub/README").is_file());
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn clone_jujutsu_git_over_git_clone_initializes_jj() {
 fn clone_over_a_directory_fails() {
     let env = Env::new();
     let url = env.bare_remote("owner/repo");
-    std::fs::create_dir_all(env.dev_path("owner/repo"))
+    std::fs::create_dir_all(env.dev_workspace("owner/repo"))
         .expect("cannot create directory");
 
     let assert = env.rt().args(["clone", &url]).assert().code(1);
@@ -184,7 +184,10 @@ fn clone_of_missing_remote_fails() {
             .code(1);
 
         assert!(stderr(&assert).contains("failed"), "{}", stderr(&assert));
-        assert!(!env.dev_path("owner/missing/.git").exists(), "{vcs}");
+        assert!(
+            !env.dev_workspace("owner/missing").join(".git").exists(),
+            "{vcs}"
+        );
     }
 }
 
@@ -207,10 +210,10 @@ fn insert_moves_a_repository_into_the_tree() {
         format!(
             "{} moved to {}\n",
             parent.join("repo").display(),
-            env.dev_path("owner/repo").display()
+            env.dev_workspace("owner/repo").display()
         )
     );
-    assert!(env.dev_path("owner/repo/.git").is_dir());
+    assert!(env.dev_workspace("owner/repo").join(".git").is_dir());
     // Directories outside of the tree are left untouched.
     assert!(parent.is_dir());
 }
@@ -269,7 +272,7 @@ fn insert_misplaced_tree_repository_cleans_its_old_parents() {
         .assert()
         .success();
 
-    assert!(env.dev_path("owner/repo/.git").is_dir());
+    assert!(env.dev_workspace("owner/repo").join(".git").is_dir());
     assert!(!env.dev_path("wrong").exists());
     assert!(env.root.join("dev").is_dir());
 }

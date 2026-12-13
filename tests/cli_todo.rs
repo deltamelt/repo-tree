@@ -125,6 +125,7 @@ fn todo_from(env: &Env, dir: &str, action: &str) -> String {
             "{}/",
             env.root.join("dev/example").display()
         ))
+        .trim_end_matches("/default")
         .to_string()
 }
 
@@ -140,7 +141,7 @@ fn todo_next_and_prev_from_outside_of_any_repository() {
 #[test]
 fn todo_next_and_prev_from_a_repository() {
     let (env, order) = todo_tree();
-    let dir = env.dev_path(&order[1]).display().to_string();
+    let dir = env.dev_workspace(&order[1]).display().to_string();
 
     assert_eq!(todo_from(&env, &dir, "next"), order[2]);
     assert_eq!(todo_from(&env, &dir, "prev"), order[0]);
@@ -149,10 +150,10 @@ fn todo_next_and_prev_from_a_repository() {
 #[test]
 fn todo_next_from_a_workspace_terminates() {
     let (env, order) = todo_tree();
-    let agent = env.jj_agent_workspace(&env.dev_path(&order[0]), &order[0]);
+    let ws = env.jj_workspace(&env.dev_workspace(&order[0]), "ws");
     env.rt().arg("refresh-cache").assert().success();
 
-    let next = todo_from(&env, &agent.display().to_string(), "next");
+    let next = todo_from(&env, &ws.display().to_string(), "next");
 
     assert!(order.contains(&next), "{next}");
 }

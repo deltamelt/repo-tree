@@ -19,7 +19,6 @@ use crate::repo_tree::RepoTree;
 use crate::repository::Repository;
 use crate::repository::Workspace;
 use crate::tree_space::TreeSpace;
-use crate::tree_space::TreeSpaceKind;
 use crate::ui::Ui;
 use crate::ui_error;
 use crate::ui_hint;
@@ -34,9 +33,9 @@ pub enum ResolveFilter {
     /// Filter based on a specific tree-space. Expecting the repository to
     /// resolve to, to belong the specified tree-space.
     TreeSpace(TreeSpace),
-    /// Filter based on a kind of tree-space. Expecting the repository to
-    /// resolve to, to belong in a tree-space of the specified kind.
-    TreeSpaceKind(TreeSpaceKind),
+    /// Filter based on the name of a workspace. Expecting the repository to
+    /// resolve to, to have a workspace with the specified name.
+    Workspace(String),
 }
 
 impl ResolveFilter {
@@ -48,12 +47,12 @@ impl ResolveFilter {
     /// Get the enum value associated with the CLI arguments association.
     pub fn from_cli_args(
         tree: Option<TreeSpace>,
-        kind: Option<TreeSpaceKind>,
+        workspace: Option<String>,
     ) -> Result<Self, ()> {
-        match (tree, kind) {
+        match (tree, workspace) {
             (Some(_), Some(_)) => Err(()),
             (Some(t), None) => Ok(Self::TreeSpace(t)),
-            (None, Some(k)) => Ok(Self::TreeSpaceKind(k)),
+            (None, Some(w)) => Ok(Self::Workspace(w)),
             (None, None) => Ok(Self::All),
         }
     }
@@ -62,21 +61,16 @@ impl ResolveFilter {
 /// Get the workspace associated with the repository candidate. Based on the
 /// filtering.
 fn get_workspace<'repo_tree>(
-    ui: &Ui<'_>,
     repository: &'repo_tree Repository,
     filter: &ResolveFilter,
 ) -> Option<&'repo_tree Workspace> {
     match filter {
-        ResolveFilter::All => Some(repository.get_main_workspace(ui)),
+        ResolveFilter::All => Some(repository.get_main_workspace()),
         ResolveFilter::TreeSpace(tree_space) => {
-            repository.get_tree_workspace(ui, tree_space)
+            Some(repository.get_main_workspace())
+                .filter(|w| w.tree_space() == Some(tree_space))
         }
-        ResolveFilter::TreeSpaceKind(tree_space_kind) => {
-            repository.workspaces.iter().find_map(|w| {
-                w.tree_space()
-                    .and_then(|t| (&t.kind() == tree_space_kind).then_some(w))
-            })
-        }
+        ResolveFilter::Workspace(name) => repository.get_named_workspace(name),
     }
 }
 
@@ -103,7 +97,7 @@ fn reduce_repo_names<'repo_tree>(
     // Keep the first repository of each full name.
     let mut repositories: Vec<(String, &Repository, &Workspace)> = Vec::new();
     for repository in repo_tree.repo_iter() {
-        let Some(workspace) = get_workspace(ui, repository, filter) else {
+        let Some(workspace) = get_workspace(repository, filter) else {
             continue;
         };
         let name = &repository.id.name;
@@ -203,7 +197,9 @@ fn preview_command(config: &Config, filter: &ResolveFilter) -> String {
         ResolveFilter::TreeSpace(tree_space) => {
             format!(" --tree {}", shell_quote(tree_space.name(config)))
         }
-        ResolveFilter::TreeSpaceKind(kind) => format!(" --kind {kind}"),
+        ResolveFilter::Workspace(name) => {
+            format!(" --workspace {}", shell_quote(name))
+        }
     };
 
     // The warnings of rt resolve, such as the other workspaces of the
@@ -259,7 +255,6 @@ where
 /// Get the text that describe the associated repository ID completion
 /// candidate.
 fn repository_candidate_help(
-    ui: &Ui<'_>,
     config: &Config,
     repository: &Repository,
 ) -> Option<StyledStr> {
@@ -268,7 +263,7 @@ fn repository_candidate_help(
             "{}{}",
             r.url,
             if let Some(tree_space) =
-                &repository.get_main_workspace(ui).tree_space()
+                &repository.get_main_workspace().tree_space()
                 && !matches!(tree_space, TreeSpace::Dev)
             {
                 format!(" <{}>", tree_space.display(config))
@@ -297,8 +292,8 @@ pub fn resolve_repo<'repo_tree>(
                 ResolveFilter::All => "repo-tree".to_string(),
                 ResolveFilter::TreeSpace(tree_space) =>
                     format!("tree space {}", tree_space.display(config)),
-                ResolveFilter::TreeSpaceKind(tree_space_kind) =>
-                    format!("tree spaces of kind {tree_space_kind}"),
+                ResolveFilter::Workspace(name) =>
+                    format!("repo-tree with a workspace named {name}"),
             }
         );
         return Ok(None);
@@ -365,7 +360,7 @@ pub fn resolve_repo<'repo_tree>(
 
         for (name, repo) in matches.by_ref().take(8) {
             ui_hint!(ui, "- {name}");
-            if let Some(help) = repository_candidate_help(ui, config, repo) {
+            if let Some(help) = repository_candidate_help(config, repo) {
                 ui_hint!(ui, " -> {}", help);
             }
         }
@@ -398,24 +393,23 @@ pub fn resolve<'repo_tree>(
     Box<dyn Error>,
 > {
     if let Some(repo) = resolve_repo(ui, config, repo_tree, repo_id, filter)? {
-        let workspace = get_workspace(ui, repo, filter).expect(
+        let workspace = get_workspace(repo, filter).expect(
             "resolve_repo only returns repositories with a workspace matching \
              the filter",
         );
 
         if filter.is_all() {
-            let others: Vec<&String> = repo
+            let others: Vec<&str> = repo
                 .workspaces
                 .iter()
                 .filter(|w| *w != workspace)
-                .filter_map(Workspace::tree_space)
-                .map(|tree_space| tree_space.name(config))
+                .filter_map(Workspace::name)
                 .collect();
             if !others.is_empty() {
                 ui_warning!(
                     ui,
-                    "{} also has workspaces in the tree-spaces: {}. Use \
-                     --tree to resolve to one of them",
+                    "{} also has the workspaces: {}. Use --workspace to \
+                     resolve to one of them",
                     repo.id.name,
                     itertools::join(others, ", ")
                 );
@@ -462,9 +456,7 @@ pub fn resolve_completer() -> ArgValueCompleter {
                                     )
                                 }),
                         )
-                        .help(repository_candidate_help(
-                            &ui, &config, repository,
-                        ))
+                        .help(repository_candidate_help(&config, repository))
                 })
             })
             .collect::<Vec<CompletionCandidate>>()
@@ -488,7 +480,7 @@ mod tests {
         Repository::for_test(
             id,
             VersionControlSystem::Git,
-            vec![Workspace::Tree(tree_space, path)],
+            vec![Workspace::new(Some(tree_space), path, None)],
         )
     }
 
@@ -499,7 +491,7 @@ mod tests {
         Repository::for_test(
             id,
             VersionControlSystem::Git,
-            vec![Workspace::Tree(TreeSpace::Local, path)],
+            vec![Workspace::new(Some(TreeSpace::Local), path, None)],
         )
     }
 
@@ -528,14 +520,15 @@ mod tests {
              resolve {} 2>/dev/null)\""
         );
         assert!(
-            preview(ResolveFilter::TreeSpace(TreeSpace::Agent))
-                .contains("$(rt resolve --tree 'agent' {} 2>/dev/null)"),
+            preview(ResolveFilter::TreeSpace(TreeSpace::Archive))
+                .contains("$(rt resolve --tree 'archive' {} 2>/dev/null)"),
             "{}",
-            preview(ResolveFilter::TreeSpace(TreeSpace::Agent))
+            preview(ResolveFilter::TreeSpace(TreeSpace::Archive))
         );
         assert!(
-            preview(ResolveFilter::TreeSpaceKind(TreeSpaceKind::Workspace))
-                .contains("$(rt resolve --kind workspace {} 2>/dev/null)"),
+            preview(ResolveFilter::Workspace("it's".into())).contains(
+                r"$(rt resolve --workspace 'it'\''s' {} 2>/dev/null)"
+            ),
         );
     }
 
@@ -683,6 +676,37 @@ mod tests {
     }
 
     #[test]
+    fn filter_on_workspace_name() {
+        let config = Config::test_default();
+        let ui = Ui::new(&config);
+        let mut with_workspace =
+            repo("https://test.com/foo/bar", TreeSpace::Dev);
+        with_workspace.workspaces.push(Workspace::new(
+            Some(TreeSpace::Dev),
+            PathBuf::from("/home/user/work/dev/foo/bar/ws"),
+            Some("ws".into()),
+        ));
+        let tree = RepoTree::from_repositories(vec![
+            with_workspace,
+            repo("https://test.com/foo/other", TreeSpace::Dev),
+        ]);
+        let filter = ResolveFilter::Workspace("ws".into());
+
+        let (repository, workspace) =
+            resolve(&ui, &config, &tree, Some("bar".into()), &filter)
+                .expect("no error")
+                .expect("resolved");
+
+        assert_eq!(repository.id.name, "foo/bar");
+        assert_eq!(workspace.name(), Some("ws"));
+        assert!(
+            resolve(&ui, &config, &tree, Some("other".into()), &filter)
+                .expect("no error")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn resolve_filter_from_cli_args() {
         assert!(matches!(
             ResolveFilter::from_cli_args(None, None),
@@ -693,13 +717,13 @@ mod tests {
             Ok(ResolveFilter::TreeSpace(TreeSpace::Dev))
         ));
         assert!(matches!(
-            ResolveFilter::from_cli_args(None, Some(TreeSpaceKind::Main)),
-            Ok(ResolveFilter::TreeSpaceKind(TreeSpaceKind::Main))
+            ResolveFilter::from_cli_args(None, Some("ws".into())),
+            Ok(ResolveFilter::Workspace(name)) if name == "ws"
         ));
         assert!(
             ResolveFilter::from_cli_args(
                 Some(TreeSpace::Dev),
-                Some(TreeSpaceKind::Main)
+                Some("ws".into())
             )
             .is_err()
         );

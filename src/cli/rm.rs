@@ -9,7 +9,6 @@ use crate::repo_tree::RepoTree;
 use crate::resolve::ResolveFilter;
 use crate::resolve::resolve;
 use crate::resolve::resolve_completer;
-use crate::tree_space::TreeSpaceKind;
 use crate::ui::Ui;
 use crate::ui_error;
 
@@ -35,7 +34,7 @@ pub fn run(ui: &Ui<'_>, config: &Config, args: RmArgs) -> i32 {
         config,
         &repo_tree,
         args.repo_id,
-        &ResolveFilter::TreeSpaceKind(TreeSpaceKind::Main),
+        &ResolveFilter::All,
     ) {
         Ok(Some(repo)) => repo,
         Ok(None) => {

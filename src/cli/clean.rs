@@ -14,6 +14,7 @@ use crate::repo_tree::RepoTree;
 use crate::repository::Repository;
 use crate::ui::Ui;
 use crate::ui_error;
+use crate::ui_warning;
 
 /// Clean the repo tree. Move the repositories where they belong and remove
 /// empty directories.
@@ -23,6 +24,55 @@ pub struct CleanArgs {
     /// be done.
     #[arg(short, long)]
     dry_run: bool,
+}
+
+/// Get the moves of the workspaces of the repository which are not where
+/// they belong, as `(from, to)` paths. The main workspace, first of the
+/// workspaces of the repository, moves first: a workspace moved into its
+/// directory before it moved would move along with it. Nothing moves when a
+/// workspace has no place, as in an archived repository.
+fn repository_moves(
+    ui: &mut Ui<'_>,
+    config: &Config,
+    repository: &Repository,
+) -> Vec<(PathBuf, PathBuf)> {
+    let tree_space = match repository
+        .expected_tree(ui, config, ExpectedTreeStrategy::Exact)
+        .block_on()
+    {
+        Ok(Some(tree_space)) => tree_space,
+        Ok(None) => return Vec::new(),
+        Err(err) => {
+            ui.error(err);
+            return Vec::new();
+        }
+    };
+
+    let mut moves = Vec::new();
+    for workspace in &repository.workspaces {
+        match tree_space.workspace_location(
+            config,
+            &repository.id,
+            workspace.name(),
+        ) {
+            Ok(expected) => {
+                if &expected != workspace.path() {
+                    moves.push((workspace.path().clone(), expected));
+                }
+            }
+            Err(err) => {
+                ui_warning!(
+                    ui,
+                    "{err}. Remove the workspace {} so that the repository \
+                     can move to the {} tree-space.",
+                    workspace.path().display(),
+                    tree_space.name(config),
+                );
+                return Vec::new();
+            }
+        }
+    }
+    moves
 }
 
 /// Execute the `rt clean` command.
@@ -41,31 +91,7 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     let repos_to_move: Vec<(&Repository, Vec<(PathBuf, PathBuf)>)> = repo_tree
         .repo_iter()
         .filter_map(|repository| {
-            let moves: Vec<(PathBuf, PathBuf)> = repository
-                .workspaces
-                .iter()
-                .filter_map(|workspace| {
-                    match repository
-                        .expected_root(
-                            ui,
-                            config,
-                            workspace,
-                            ExpectedTreeStrategy::Exact,
-                        )
-                        .block_on()
-                    {
-                        Ok(expected) => expected
-                            .filter(|expected| expected != workspace.path())
-                            .map(|expected| {
-                                (workspace.path().clone(), expected)
-                            }),
-                        Err(err) => {
-                            ui.error(err);
-                            None
-                        }
-                    }
-                })
-                .collect();
+            let moves = repository_moves(ui, config, repository);
             (!moves.is_empty()).then_some((repository, moves))
         })
         .collect();
@@ -90,14 +116,31 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
                 continue;
             }
 
-            let Some(workspace) = repository.workspaces.first() else {
-                continue;
-            };
-            if let Err(err) =
-                repository.get_vcs_repo(workspace).move_workspaces(&moves)
+            if let Err(err) = repository
+                .get_vcs_repo(repository.get_main_workspace())
+                .move_workspaces(&moves)
             {
                 ui.error(err);
                 ret = 1;
+                continue;
+            }
+
+            // The directories outside the tree-spaces, as the ones of a
+            // former tree-space, are not searched for empty directories.
+            for workspace in repository
+                .workspaces
+                .iter()
+                .filter(|w| moves.iter().any(|(from, _)| from == w.path()))
+            {
+                if let Err(err) = workspace.rm_empty_parents(config) {
+                    ui_error!(
+                        ui,
+                        "Cannot remove the directories left empty by the move \
+                         of {}: {err}",
+                        workspace.path().display()
+                    );
+                    ret = 1;
+                }
             }
         }
     }

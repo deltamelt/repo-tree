@@ -12,7 +12,7 @@ use common::stdout;
 fn tree() -> Env {
     let env = Env::new();
     for name in ["owner/rocket", "owner/pocket", "other/tools"] {
-        env.git_repo(&env.dev_path(name), Some(&Env::remote_url(name)));
+        env.git_repo(&env.dev_workspace(name), Some(&Env::remote_url(name)));
     }
     env.git_repo(
         &env.root.join("archive/example/owner/old"),
@@ -46,7 +46,7 @@ fn line(path: &Path) -> String {
 #[test]
 fn resolve_by_identifiers() {
     let env = tree();
-    let rocket = line(&env.dev_path("owner/rocket"));
+    let rocket = line(&env.dev_workspace("owner/rocket"));
 
     for id in ["rocket", "owner/rocket", "example/owner/rocket"] {
         assert_eq!(resolve(&env, &[id], 0).0, rocket, "{id}");
@@ -67,7 +67,7 @@ fn resolve_single_fuzzy_match() {
 
     let (out, err) = resolve(&env, &["tls"], 0);
 
-    assert_eq!(out, line(&env.dev_path("other/tools")));
+    assert_eq!(out, line(&env.dev_workspace("other/tools")));
     assert!(err.contains("Considering you meant"), "{err}");
 }
 
@@ -102,8 +102,8 @@ fn resolve_with_tree_space_filter() {
         line(&env.root.join("local/notes"))
     );
     assert_eq!(
-        resolve(&env, &["--kind", "main", "rocket"], 0).0,
-        line(&env.dev_path("owner/rocket"))
+        resolve(&env, &["--tree", "dev", "rocket"], 0).0,
+        line(&env.dev_workspace("owner/rocket"))
     );
 }
 
@@ -111,7 +111,7 @@ fn resolve_with_tree_space_filter() {
 fn resolve_with_conflicting_filters_is_a_usage_error() {
     let env = tree();
 
-    resolve(&env, &["--tree", "dev", "--kind", "main", "rocket"], 2);
+    resolve(&env, &["--tree", "dev", "--workspace", "ws", "rocket"], 2);
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn resolve_alias() {
 
     let (out, err) = resolve(&env, &["r"], 0);
 
-    assert_eq!(out, line(&env.dev_path("owner/rocket")));
+    assert_eq!(out, line(&env.dev_workspace("owner/rocket")));
     assert!(
         err.contains("Configured alias \"x\" => \"nothing\""),
         "{err}"
@@ -151,7 +151,7 @@ fn resolve_without_identifier_asks_fzf() {
         .assert()
         .success();
 
-    assert_eq!(stdout(&assert), line(&env.dev_path("owner/pocket")));
+    assert_eq!(stdout(&assert), line(&env.dev_workspace("owner/pocket")));
     let input = std::fs::read_to_string(env.outside.join("fzf-input"))
         .expect("fzf was run");
     assert!(
@@ -161,16 +161,16 @@ fn resolve_without_identifier_asks_fzf() {
 }
 
 #[test]
-fn fzf_previews_the_workspace_of_the_tree_space() {
+fn fzf_previews_the_named_workspace() {
     let env = tree_with_workspace();
 
-    let (out, _) = resolve_with(&env, "repo", &["--tree", "agent"]);
+    let (out, _) = resolve_with(&env, "repo", &["--workspace", "ws"]);
 
-    assert_eq!(out, line(&env.root.join("agent/example/owner/repo")));
+    assert_eq!(out, line(&env.dev_path("owner/repo/ws")));
     let args = std::fs::read_to_string(env.outside.join("fzf-args"))
         .expect("fzf was run");
     assert!(
-        args.contains("$(rt resolve --tree 'agent' {} 2>/dev/null)"),
+        args.contains("$(rt resolve --workspace 'ws' {} 2>/dev/null)"),
         "{args}"
     );
 }
@@ -217,25 +217,13 @@ fn resolve_without_fzf_fails() {
     assert_eq!(stdout(&assert), "");
 }
 
-/// Environment with the jj repository `owner/repo` in dev and its agent
-/// workspace.
+/// Environment with the jj repository `owner/repo` in dev and its workspace
+/// `ws`.
 fn tree_with_workspace() -> Env {
     let env = tree();
-    let main = env.dev_path("owner/repo");
+    let main = env.dev_workspace("owner/repo");
     env.jj_repo(&main, Some(&Env::remote_url("owner/repo")));
-    let agent = env.root.join("agent/example/owner/repo");
-    std::fs::create_dir_all(agent.parent().expect("has a parent"))
-        .expect("cannot create directory");
-    env.jj(
-        &main,
-        &[
-            "workspace",
-            "add",
-            "--name",
-            "agent",
-            agent.to_str().expect("UTF-8 path"),
-        ],
-    );
+    env.jj_workspace(&main, "ws");
     env
 }
 
@@ -244,25 +232,27 @@ fn resolve_repository_with_workspaces_defaults_to_the_main_one() {
     let env = tree_with_workspace();
 
     let (out, err) = resolve(&env, &["owner/repo"], 0);
-    assert_eq!(out, line(&env.dev_path("owner/repo")));
+    assert_eq!(out, line(&env.dev_workspace("owner/repo")));
     assert!(
         err.contains(
-            "owner/repo also has workspaces in the tree-spaces: agent. Use \
-             --tree to resolve to one of them"
+            "owner/repo also has the workspaces: ws. Use --workspace to \
+             resolve to one of them"
         ),
         "{err}"
     );
 
-    let (out, err) = resolve(&env, &["--tree", "agent", "owner/repo"], 0);
-    assert_eq!(out, line(&env.root.join("agent/example/owner/repo")));
-    assert!(!err.contains("also has workspaces"), "{err}");
-    assert_eq!(
-        resolve(&env, &["--kind", "workspace", "owner/repo"], 0).0,
-        line(&env.root.join("agent/example/owner/repo"))
+    let (out, err) = resolve(&env, &["--workspace", "ws", "owner/repo"], 0);
+    assert_eq!(out, line(&env.dev_path("owner/repo/ws")));
+    assert!(!err.contains("also has the workspaces"), "{err}");
+    let (out, err) = resolve(&env, &["-w", "missing", "owner/repo"], 2);
+    assert_eq!(out, "");
+    assert!(
+        err.contains("No repository in repo-tree with a workspace named"),
+        "{err}"
     );
     assert_eq!(
         resolve(&env, &["--tree", "dev", "owner/repo"], 0).0,
-        line(&env.dev_path("owner/repo"))
+        line(&env.dev_workspace("owner/repo"))
     );
 }
 
@@ -278,10 +268,10 @@ fn resolve_url_exact_and_fuzzy() {
 
     assert_eq!(
         resolve_url(&env, &[&Env::remote_url("owner/rocket")], 0).0,
-        line(&env.dev_path("owner/rocket"))
+        line(&env.dev_workspace("owner/rocket"))
     );
     let (out, err) = resolve_url(&env, &["tools"], 0);
-    assert_eq!(out, line(&env.dev_path("other/tools")));
+    assert_eq!(out, line(&env.dev_workspace("other/tools")));
     assert!(err.contains("Considering you meant"), "{err}");
     let (out, err) = resolve_url(&env, &["ocket"], 2);
     assert_eq!(out, "");
@@ -298,14 +288,11 @@ fn resolve_url_of_repository_with_workspaces() {
 
     assert_eq!(
         resolve_url(&env, &[&url], 0).0,
-        line(&env.dev_path("owner/repo"))
+        line(&env.dev_workspace("owner/repo"))
     );
     assert_eq!(
         resolve_url(&env, &["--tree", "dev", &url], 0).0,
-        line(&env.dev_path("owner/repo"))
+        line(&env.dev_workspace("owner/repo"))
     );
-    assert_eq!(
-        resolve_url(&env, &["--tree", "agent", &url], 0).0,
-        line(&env.root.join("agent/example/owner/repo"))
-    );
+    assert_eq!(resolve_url(&env, &["--tree", "archive", &url], 2).0, "");
 }

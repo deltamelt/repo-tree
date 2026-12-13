@@ -1,7 +1,5 @@
 //! Insert a repository existing outside the repo tree, within it.
 use std::fs::canonicalize;
-use std::fs::create_dir_all;
-use std::fs::rename;
 
 use clap::Args;
 use clap_complete::ArgValueCompleter;
@@ -82,21 +80,13 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: InsertArgs) -> i32 {
         return 0;
     }
 
-    if let Some(parent) = expected_root.parent()
-        && let Err(err) = create_dir_all(parent)
+    // Moving the workspace keeps the links with the other workspaces of
+    // the repository.
+    if let Err(err) = repository
+        .get_vcs_repo(workspace)
+        .move_workspaces(&[(root.clone(), expected_root.clone())])
     {
-        ui_error!(ui, "Cannot create {}: {err}", parent.display());
-        refresh_cache(ui, config, args.refresh_cache);
-        return 1;
-    }
-
-    if let Err(err) = rename(root, &expected_root) {
-        ui_error!(
-            ui,
-            "Cannot move {} to {}: {err}",
-            root.display(),
-            expected_root.display()
-        );
+        ui.error(err);
         refresh_cache(ui, config, args.refresh_cache);
         return 1;
     }

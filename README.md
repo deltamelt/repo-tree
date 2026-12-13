@@ -11,14 +11,18 @@ by the `root` configuration or the `REPO_TREE_DIR` environment variable.
 The path where the repositories are stored is computed based on the remote URL
 of the repository. The repositories are then organized by host.
 
-We have 4 "tree-spaces":
+We have 3 "tree-spaces":
 
 - `dev/` Contains active repositories.
 - `archive/` Contains repositories marked as archived by the forge they a
   stored on.
-- `agent/` Contains repositories workspaces where agents runs. This contains jj
-  workspaces of the repository which should exists on the `dev` tree space.
 - `local/` Repositories which has no remote associated and exists only locally.
+
+In the `dev` tree-space, the directory of a repository holds its workspaces:
+the main one in `default/`, and the other ones each in a directory named after
+the workspace (see [Workspaces](#workspaces)). The repositories of the
+`archive` and `local` tree-spaces have no workspaces, their directory is the
+repository itself.
 
 Raw example of output of `rt tree`
 
@@ -27,11 +31,14 @@ Raw example of output of `rt tree`
 ├── dev
 │   ├── github
 │   │   ├── Paluche/repo-tree
-│   │   │       git@github.com:Paluche/repo-tree.git 󰊢
-│   │   └── jj-vcs/jj
-│   │           git@github.com:jj-vcs/jj.git 
-│   ├── gitlab/hpaluche/configort default@
-│   │   │   git@gitlab.com:hpaluche/configort.git 󰊢
+│   │   │   ├── default
+│   │   │   │       git@github.com:Paluche/repo-tree.git 󰊢 default@
+│   │   │   └── review
+│   │   │           git@github.com:Paluche/repo-tree.git 󰊢 review@
+│   │   └── jj-vcs/jj/default
+│   │           git@github.com:jj-vcs/jj.git
+│   ├── gitlab/hpaluche/configort/default
+│   │   │   git@gitlab.com:hpaluche/configort.git 󰊢
 │   │   ├── home/dot_config/awesome/external_awesome-wm-widgets
 │   │   │       c257e22ccbc1536de46e8ae83935d173926fd9ec
 │   │   │       https://github.com/streetturtle/awesome-wm-widgets.git
@@ -41,27 +48,23 @@ Raw example of output of `rt tree`
 │   ├── my-company
 │   │   ├── project-Z
 │   │   │   ├── system-A
-│   │   │   │   ├── sub-system-0
-│   │   │   │   │       git@my-company.com:project-Z/system-A/sub-system-0.git 󰊢
-│   │   │   │   └── sub-system-1
-│   │   │   │           git@my-company.com:project-Z/system-A/sub-system-1.git 󰊢
+│   │   │   │   ├── sub-system-0/default
+│   │   │   │   │       git@my-company.com:project-Z/system-A/sub-system-0.git 󰊢
+│   │   │   │   └── sub-system-1/default
+│   │   │   │           git@my-company.com:project-Z/system-A/sub-system-1.git 󰊢
 │   │   │   └── system-B
-│   │   │       ├── sub-system-0
-│   │   │       │       git@my-company.com:project-Z/system-B/sub-system-0.git 󰊢
-│   │   │       └── sub-system-1
-│   │   │               git@my-company.com:project-Z/system-B/sub-system-1.git 󰊢
+│   │   │       ├── sub-system-0/default
+│   │   │       │       git@my-company.com:project-Z/system-B/sub-system-0.git 󰊢
+│   │   │       └── sub-system-1/default
+│   │   │               git@my-company.com:project-Z/system-B/sub-system-1.git 󰊢
 │   │   └── ...
 │   └── ...
 ├── archive
 │   ├── github
 │   │   ├── Paluche/Lawsty
-│   │   │         git@github.com:Paluche/Lawsty.git 󰊢
+│   │   │         git@github.com:Paluche/Lawsty.git 󰊢
 │   │   └── ...
 │   └── ...
-├── agent
-│   ├── github
-│   │   └── Paluche/repo-tree agent@
-│   └── gitlab/hpaluche/configort agent@
 └── local
     └── ... # Repositories which has no remote configured.
 ```
@@ -86,6 +89,8 @@ list`).
   - [x] Generate a prompt (`rt prompt`). _Still some work todo_.
 - [ ] Manage all submodule as `jj` workspaces. Reduce risk of desynchronization
       from one repository and the copies as submodules.
+- [x] Several workspaces of a repository, Jujutsu workspaces or Git worktrees
+      (`rt workspace`).
 - [x] Fetch all your repositories (`rt fetch`)
 - [x] Get a status of your repositories. The main idea is to find out if there
       is user required action to be done on some repositories to keep them
@@ -374,8 +379,9 @@ conflict = { text = "󰝧", color = "bright red" }
 
 You can allow some repositories to live outside the repo tree in specific
 locations. Repositories within the repo tree cannot be ignored: `rt` warns
-about the patterns which can only match within it. To keep copies of a
-repository in the repo tree, use a workspace tree-space instead.
+about the patterns which can only match within it. To have several copies of
+a repository in the repo tree, add workspaces to it instead (see
+[Workspaces](#workspaces)).
 
 To configure how to ignore repositories, specify a list of glob matching
 patterns which would match repository location to ignore.
@@ -602,6 +608,30 @@ identity of the repository it works on, given through `GH_TOKEN` (or
 repository of the current directory, or the default identity for `github.com`.
 All the arguments go to `gh` as they are. Without any identity configured, `gh`
 runs as it is, and `command gh` always runs it with its own accounts.
+
+## Workspaces
+
+A repository of the `dev` tree-space can have several workspaces: Jujutsu
+workspaces, or Git worktrees for the Git repositories. They are all in the
+directory of the repository, the main one in `default/`:
+
+```text
+dev/github/owner/repo/default   # Main workspace.
+dev/github/owner/repo/feature   # Workspace "feature".
+```
+
+- `rt workspace add <NAME> [REPO]` creates the workspace `NAME`, of the
+  repository of the current directory or of `REPO`, and prints its path.
+- `rt workspace rm [NAME [REPO]]` removes the workspace `NAME`, or the
+  workspace of the current directory: the version control system forgets it,
+  then its directory is deleted. The main workspace cannot be removed.
+- `rt resolve` resolves to the main workspace of a repository, and
+  `rt resolve --workspace <NAME>` to another one.
+
+`rt clean` moves the workspaces where they belong, keeping them linked to their
+repository for both Jujutsu and Git. Workspaces outside of the repo tree are
+left where they are. A repository of the `archive` tree-space cannot have
+workspaces: remove them for `rt clean` to archive the repository.
 
 ## Completion and utils
 

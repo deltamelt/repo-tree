@@ -13,10 +13,10 @@ fn tree() -> Env {
         "[host.'other.test']\nname = 'other'\nrepr = { text = 'O' }\n",
     );
     for name in ["owner/rocket", "owner/pocket", "solo/tools"] {
-        env.git_repo(&env.dev_path(name), Some(&Env::remote_url(name)));
+        env.git_repo(&env.dev_workspace(name), Some(&Env::remote_url(name)));
     }
     env.git_repo(
-        &env.root.join("dev/other/x/y"),
+        &env.root.join("dev/other/x/y/default"),
         Some("ssh://other.test/x/y.git"),
     );
     env.git_repo(
@@ -43,10 +43,10 @@ fn list_every_repository() {
         list(&env, &[]),
         [
             "archive/example/owner/old",
-            "dev/example/owner/pocket",
-            "dev/example/owner/rocket",
-            "dev/example/solo/tools",
-            "dev/other/x/y",
+            "dev/example/owner/pocket/default",
+            "dev/example/owner/rocket/default",
+            "dev/example/solo/tools/default",
+            "dev/other/x/y/default",
             "local/notes",
         ]
     );
@@ -56,7 +56,7 @@ fn list_every_repository() {
 fn list_with_filters() {
     let env = tree();
 
-    assert_eq!(list(&env, &["-H", "other"]), ["dev/other/x/y"]);
+    assert_eq!(list(&env, &["-H", "other"]), ["dev/other/x/y/default"]);
     assert_eq!(list(&env, &["-H", "local"]), ["local/notes"]);
     assert_eq!(
         list(&env, &["-H", "ex*", "-T", "archive"]),
@@ -66,12 +66,12 @@ fn list_with_filters() {
         list(&env, &["-N", "owner/*", "-N", "notes"]),
         [
             "archive/example/owner/old",
-            "dev/example/owner/pocket",
-            "dev/example/owner/rocket",
+            "dev/example/owner/pocket/default",
+            "dev/example/owner/rocket/default",
             "local/notes",
         ]
     );
-    assert_eq!(list(&env, &["-T", "agent"]), Vec::<String>::new());
+    assert_eq!(list(&env, &["-T", "missing"]), Vec::<String>::new());
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn submodule_commit_line(tree: &str, name: &str) -> String {
 fn tree_view_shows_how_far_submodules_are_from_the_recorded_commit() {
     let env = Env::new();
     let sub_url = env.bare_remote("owner/sub");
-    let main = env.dev_path("owner/main");
+    let main = env.dev_workspace("owner/main");
     env.git_repo(&main, Some(&Env::remote_url("owner/main")));
     for name in ["synced", "ahead", "behind", "missing"] {
         env.git(&main, &["submodule", "add", "--quiet", &sub_url, name]);

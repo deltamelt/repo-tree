@@ -73,7 +73,7 @@ pub async fn run(ui: &mut Ui<'_>, config: &Config, args: StateArgs) -> i32 {
     }
 
     let repo_state = match repository
-        .get_vcs_repo(repository.get_main_workspace(ui))
+        .get_vcs_repo(repository.get_main_workspace())
         .get_repo_state()
     {
         Ok(v) => v,

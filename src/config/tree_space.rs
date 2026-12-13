@@ -21,9 +21,6 @@ pub struct TreeSpaceConfig {
     /// Configuration for archived repositories tree-space.
     #[serde(default)]
     pub archive: ArchiveTreeSpace,
-    /// Configuration for agent repositories' workspaces in the tree-space.
-    #[serde(default)]
-    pub agent: AgentTreeSpace,
 }
 
 /// Configuration for the dev tree-space, the default tree-space for
@@ -91,29 +88,6 @@ impl Default for ArchiveTreeSpace {
     }
 }
 
-/// Configuration for the tree-space that will contain the repositories'
-/// workspaces where agents will work to dissociate them from the workspaces
-/// where the human develop.
-#[derive(Serialize, Deserialize)]
-#[serde(from = "PartialTreeCategory")]
-pub struct AgentTreeSpace {
-    /// Tree category information for the tree-space.
-    #[serde(flatten)]
-    pub category: TreeCategory,
-}
-
-impl Default for AgentTreeSpace {
-    fn default() -> Self {
-        Self {
-            category: TreeCategory::new(
-                "agent".to_string(),
-                None,
-                ColoredText::new("󰚩", colored::Color::BrightYellow),
-            ),
-        }
-    }
-}
-
 /// Implement the deserialization of a tree-space configuration, as an
 /// override of its default configuration.
 macro_rules! impl_from_partial {
@@ -130,9 +104,4 @@ macro_rules! impl_from_partial {
     };
 }
 
-impl_from_partial!(
-    DevTreeSpace,
-    LocalTreeSpace,
-    ArchiveTreeSpace,
-    AgentTreeSpace
-);
+impl_from_partial!(DevTreeSpace, LocalTreeSpace, ArchiveTreeSpace);

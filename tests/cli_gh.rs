@@ -111,7 +111,7 @@ fn repo_option_selects_the_identity() {
 #[test]
 fn current_repository_selects_the_identity() {
     let env = env(true);
-    let repo = env.dev_path("project");
+    let repo = env.dev_workspace("project");
     env.git_repo(&repo, Some(&Env::remote_url("project")));
 
     let assert = env

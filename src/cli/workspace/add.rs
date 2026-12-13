@@ -1,4 +1,4 @@
-//! Create a workspace for a repository in a specified workspace tree-space.
+//! Create a named workspace of a repository, next to its main workspace.
 
 use clap::Args;
 
@@ -6,25 +6,19 @@ use super::super::get_current_repo_or_main;
 use crate::config::Config;
 use crate::repo_tree::RepoTree;
 use crate::resolve::resolve_completer;
-use crate::tree_space::WorkspaceTreeSpace;
 use crate::ui::Ui;
 
-/// Create a workspace for a specified repository into a specified tree-space
-/// workspace.
+/// Create a workspace of a repository of the dev tree-space, in the directory
+/// of the repository next to its main workspace (`default`). Print its path.
 #[derive(Args)]
 pub struct WorkspaceAddArgs {
-    /// Identifier of the repository to create a workspace for.
+    /// Name of the workspace, which is also the name of its directory.
+    name: String,
+
+    /// Identifier of the repository to create a workspace for. Defaults to
+    /// the repository of the current directory.
     #[arg(add=resolve_completer())]
     repo_id: Option<String>,
-
-    /// Specify in which workspace tree-space to create the workspace.
-    #[arg(
-        long,
-        short,
-        default_value_t=WorkspaceTreeSpace::Agent,
-        add=WorkspaceTreeSpace::completer(),
-    )]
-    workspace: WorkspaceTreeSpace,
 
     /// Force recreating the cache.
     #[arg(short = 'R', long, global = true)]
@@ -51,16 +45,18 @@ pub fn run(ui: &Ui<'_>, config: &Config, args: WorkspaceAddArgs) -> i32 {
             }
         };
 
-    match repository.add_workspace_in_tree(ui, config, &args.workspace.into()) {
-        Ok(()) => (),
+    let path = match repository.add_named_workspace(config, &args.name) {
+        Ok(path) => path,
         Err(err) => {
             ui.error(err);
             return 1;
         }
-    }
+    };
 
     // Refresh the cache.
     RepoTree::load(ui, config, true);
+
+    println!("{}", path.display());
 
     0
 }

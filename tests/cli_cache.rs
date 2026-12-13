@@ -143,32 +143,20 @@ fn unexpected_tree_space_directory_is_reported() {
 #[test]
 fn forgetting_a_deleted_workspace_keeps_the_cache_valid() {
     let env = Env::new();
-    let main = env.dev_path("owner/repo");
+    let main = env.dev_workspace("owner/repo");
     env.jj_repo(&main, Some(&Env::remote_url("owner/repo")));
-    let agent = env.root.join("agent/example/owner/repo");
-    std::fs::create_dir_all(agent.parent().expect("has a parent"))
-        .expect("cannot create directory");
-    env.jj(
-        &main,
-        &[
-            "workspace",
-            "add",
-            "--name",
-            "agent",
-            agent.to_str().expect("UTF-8 path"),
-        ],
-    );
+    let ws = env.jj_workspace(&main, "ws");
     env.rt().arg("list").assert().success();
 
-    std::fs::remove_dir_all(&agent).expect("cannot remove workspace");
+    std::fs::remove_dir_all(&ws).expect("cannot remove workspace");
     let assert = env.rt().arg("list").assert().success();
     assert!(
-        stderr(&assert).contains("Forgot the workspace agent"),
+        stderr(&assert).contains("Forgot the workspace ws"),
         "{}",
         stderr(&assert)
     );
     assert_eq!(stdout(&assert), format!("{}\n", main.display()));
-    assert!(!env.jj(&main, &["workspace", "list"]).contains("agent"));
+    assert!(!env.jj(&main, &["workspace", "list"]).contains("ws:"));
 
     let assert = env.rt().arg("list").assert().success();
     assert!(
@@ -181,16 +169,16 @@ fn forgetting_a_deleted_workspace_keeps_the_cache_valid() {
 #[test]
 fn workspace_moved_by_hand_is_not_forgotten() {
     let env = Env::new();
-    let main = env.dev_path("owner/repo");
+    let main = env.dev_workspace("owner/repo");
     env.jj_repo(&main, Some(&Env::remote_url("owner/repo")));
-    let agent = env.jj_agent_workspace(&main, "owner/repo");
+    let ws = env.jj_workspace(&main, "ws");
     env.rt().arg("list").assert().success();
 
     // Moved one level deeper: its relative link to the repository breaks.
-    let moved = env.root.join("agent/example/owner/nested/repo");
+    let moved = env.dev_path("owner/repo/nested/ws");
     std::fs::create_dir_all(moved.parent().expect("has a parent"))
         .expect("cannot create directory");
-    std::fs::rename(&agent, &moved).expect("cannot move workspace");
+    std::fs::rename(&ws, &moved).expect("cannot move workspace");
     let assert = env.rt().arg("refresh-cache").assert();
 
     let stderr = stderr(&assert);
@@ -201,5 +189,5 @@ fn workspace_moved_by_hand_is_not_forgotten() {
         "{stderr}"
     );
     let workspaces = env.jj(&main, &["workspace", "list"]);
-    assert!(workspaces.contains("agent:"), "{workspaces}");
+    assert!(workspaces.contains("ws:"), "{workspaces}");
 }

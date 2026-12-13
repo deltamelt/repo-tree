@@ -2,6 +2,7 @@
 mod common;
 
 use std::path::Path;
+use std::path::PathBuf;
 
 use common::Env;
 use common::stderr;
@@ -22,25 +23,21 @@ fn rt_in(
     .assert()
 }
 
-/// Path of the agent workspace of the repository `name`.
-fn agent_path(env: &Env, name: &str) -> std::path::PathBuf {
-    env.root.join("agent/example").join(name)
-}
-
 #[test]
 fn workspace_add_from_the_repository() {
     let env = Env::new();
     let repo = env.clone("owner/repo", "jujutsu-git");
 
-    rt_in(&env, &repo, "workspace add", "").success();
+    let assert = rt_in(&env, &repo, "workspace add ws", "").success();
 
-    let agent = agent_path(&env, "owner/repo");
-    assert!(agent.join(".jj").is_dir());
-    assert!(env.jj(&repo, &["workspace", "list"]).contains("agent"));
+    let ws = env.dev_path("owner/repo/ws");
+    assert_eq!(stdout(&assert), format!("{}\n", ws.display()));
+    assert!(ws.join(".jj").is_dir());
+    assert!(env.jj(&repo, &["workspace", "list"]).contains("ws:"));
     let assert = env.rt().arg("list").assert().success();
     assert_eq!(
         common::sorted_lines(&stdout(&assert)),
-        [agent.display().to_string(), repo.display().to_string(),]
+        [repo.display().to_string(), ws.display().to_string()]
     );
 }
 
@@ -50,23 +47,57 @@ fn workspace_add_by_identifier() {
     env.clone("owner/repo", "jujutsu");
 
     env.rt()
-        .args(["workspace", "add", "repo"])
+        .args(["workspace", "add", "ws", "repo"])
         .assert()
         .success();
 
-    assert!(agent_path(&env, "owner/repo").join(".jj").is_dir());
+    assert!(env.dev_path("owner/repo/ws/.jj").is_dir());
 }
 
 #[test]
 fn workspace_add_to_existing_destination_fails() {
     let env = Env::new();
     let repo = env.clone("owner/repo", "jujutsu-git");
-    common::write(&agent_path(&env, "owner/repo").join("file"), "");
+    common::write(&env.dev_path("owner/repo/ws/file"), "");
 
-    let assert = rt_in(&env, &repo, "workspace add", "").code(1);
+    let assert = rt_in(&env, &repo, "workspace add ws", "").code(1);
 
     assert!(
         stderr(&assert).contains("already exists"),
+        "{}",
+        stderr(&assert)
+    );
+}
+
+#[test]
+fn workspace_add_with_invalid_name_fails() {
+    let env = Env::new();
+    let repo = env.clone("owner/repo", "jujutsu-git");
+
+    for name in ["default", "a/b", ".."] {
+        let assert =
+            rt_in(&env, &repo, &format!("workspace add '{name}'"), "").code(1);
+        assert!(
+            stderr(&assert).contains("Invalid workspace name"),
+            "{}",
+            stderr(&assert)
+        );
+    }
+}
+
+#[test]
+fn workspace_add_twice_fails() {
+    let env = Env::new();
+    let (repo, _) = repo_with_workspace(&env);
+    std::fs::remove_dir_all(env.dev_path("owner/repo/ws"))
+        .expect("cannot remove the workspace");
+    std::fs::create_dir_all(env.dev_path("owner/repo/ws"))
+        .expect("cannot create directory");
+
+    let assert = rt_in(&env, &repo, "workspace add ws", "").code(1);
+
+    assert!(
+        stderr(&assert).contains("already has a workspace named ws"),
         "{}",
         stderr(&assert)
     );
@@ -77,27 +108,27 @@ fn workspace_of_git_repository_is_a_worktree() {
     let env = Env::new();
     let repo = env.clone("owner/repo", "git");
 
-    rt_in(&env, &repo, "workspace add", "").success();
+    rt_in(&env, &repo, "workspace add feature", "").success();
 
-    let agent = agent_path(&env, "owner/repo");
-    assert!(agent.join(".git").is_file());
+    let ws = env.dev_path("owner/repo/feature");
+    assert!(ws.join(".git").is_file());
     let worktrees = env.git(&repo, &["worktree", "list", "--porcelain"]);
     assert!(
-        worktrees.contains(&format!("worktree {}\n", agent.display())),
+        worktrees.contains(&format!("worktree {}\n", ws.display())),
         "{worktrees}"
     );
     let assert = env.rt().arg("list").assert().success();
     assert_eq!(
         common::sorted_lines(&stdout(&assert)),
-        [agent.display().to_string(), repo.display().to_string()]
+        [repo.display().to_string(), ws.display().to_string()]
     );
 
-    rt_in(&env, &repo, "workspace rm --force", "").success();
+    rt_in(&env, &ws, "workspace rm --force", "").success();
 
-    assert!(!agent.exists());
-    assert!(!env.root.join("agent/example").exists());
+    assert!(!ws.exists());
+    assert!(repo.join(".git").is_dir());
     let worktrees = env.git(&repo, &["worktree", "list", "--porcelain"]);
-    assert!(!worktrees.contains("agent"), "{worktrees}");
+    assert!(!worktrees.contains("feature"), "{worktrees}");
 }
 
 #[test]
@@ -106,11 +137,12 @@ fn workspace_add_to_local_repository_fails() {
     let repo = env.root.join("local/project");
     env.jj_repo(&repo, None);
 
-    let assert = rt_in(&env, &repo, "workspace add", "").code(1);
+    let assert = rt_in(&env, &repo, "workspace add ws", "").code(1);
 
     assert!(
         stderr(&assert).contains(
-            "Repository project should not be in the agent tree-space"
+            "The repository project must be in the dev tree-space to have \
+             workspaces"
         ),
         "{}",
         stderr(&assert)
@@ -121,7 +153,7 @@ fn workspace_add_to_local_repository_fails() {
 fn workspace_add_outside_of_a_repository_fails() {
     let env = Env::new();
 
-    let assert = rt_in(&env, &env.outside, "workspace add", "").code(2);
+    let assert = rt_in(&env, &env.outside, "workspace add ws", "").code(2);
 
     assert!(
         stderr(&assert).contains("Current directory is not a repository"),
@@ -130,44 +162,71 @@ fn workspace_add_outside_of_a_repository_fails() {
     );
 }
 
-/// Repository `owner/repo` with an agent workspace, and the path of both.
-fn repo_with_workspace(env: &Env) -> (std::path::PathBuf, std::path::PathBuf) {
+/// Repository `owner/repo` with the workspace `ws`, and the path of both.
+fn repo_with_workspace(env: &Env) -> (PathBuf, PathBuf) {
     let repo = env.clone("owner/repo", "jujutsu-git");
-    rt_in(env, &repo, "workspace add", "").success();
-    (repo, agent_path(env, "owner/repo"))
+    rt_in(env, &repo, "workspace add ws", "").success();
+    (repo, env.dev_path("owner/repo/ws"))
 }
 
 #[test]
 fn workspace_rm_asks_for_confirmation() {
     let env = Env::new();
-    let (repo, agent) = repo_with_workspace(&env);
+    let (repo, ws) = repo_with_workspace(&env);
 
     for input in ["n\n", "", "yes\n"] {
-        let assert = rt_in(&env, &repo, "workspace rm", input).code(1);
+        let assert = rt_in(&env, &repo, "workspace rm ws", input).code(1);
         assert!(stdout(&assert).contains("[y/N]"), "{}", stdout(&assert));
         assert!(stdout(&assert).contains("Aborting."), "{}", stdout(&assert));
-        assert!(agent.is_dir(), "{input:?}");
+        assert!(ws.is_dir(), "{input:?}");
     }
 
-    rt_in(&env, &repo, "workspace rm", "Y\n").success();
+    rt_in(&env, &repo, "workspace rm ws", "Y\n").success();
 
-    assert!(!agent.exists());
-    assert!(!env.root.join("agent/example").exists());
-    assert!(env.root.join("agent").is_dir());
-    assert!(!env.jj(&repo, &["workspace", "list"]).contains("agent"));
+    assert!(!ws.exists());
+    assert!(repo.is_dir());
+    assert!(!env.jj(&repo, &["workspace", "list"]).contains("ws:"));
 }
 
 #[test]
-fn workspace_rm_forced() {
+fn workspace_rm_of_the_current_workspace() {
     let env = Env::new();
-    let (repo, agent) = repo_with_workspace(&env);
+    let (repo, ws) = repo_with_workspace(&env);
 
-    let assert = rt_in(&env, &repo, "workspace rm --force", "").success();
+    let assert = rt_in(&env, &ws, "workspace rm --force", "").success();
 
     assert!(!stdout(&assert).contains("[y/N]"), "{}", stdout(&assert));
-    assert!(!agent.exists());
+    assert!(!ws.exists());
     let assert = env.rt().arg("list").assert().success();
     assert_eq!(stdout(&assert), format!("{}\n", repo.display()));
+}
+
+#[test]
+fn workspace_rm_by_identifier() {
+    let env = Env::new();
+    let (_, ws) = repo_with_workspace(&env);
+
+    env.rt()
+        .args(["workspace", "rm", "--force", "ws", "owner/repo"])
+        .assert()
+        .success();
+
+    assert!(!ws.exists());
+}
+
+#[test]
+fn workspace_rm_of_the_main_workspace_fails() {
+    let env = Env::new();
+    let (repo, _) = repo_with_workspace(&env);
+
+    let assert = rt_in(&env, &repo, "workspace rm --force", "").code(2);
+
+    assert!(
+        stderr(&assert).contains("is the main workspace of the repository"),
+        "{}",
+        stderr(&assert)
+    );
+    assert!(repo.join(".jj").is_dir());
 }
 
 #[test]
@@ -175,10 +234,10 @@ fn workspace_rm_without_workspace_fails() {
     let env = Env::new();
     let repo = env.clone("owner/repo", "jujutsu-git");
 
-    let assert = rt_in(&env, &repo, "workspace rm --force", "").code(2);
+    let assert = rt_in(&env, &repo, "workspace rm --force ws", "").code(2);
 
     assert!(
-        stderr(&assert).contains("does not have a workspace"),
+        stderr(&assert).contains("does not have a workspace named ws"),
         "{}",
         stderr(&assert)
     );
@@ -209,7 +268,7 @@ fn rm_asks_for_confirmation() {
 #[test]
 fn rm_removes_every_workspace() {
     let env = Env::new();
-    let (repo, agent) = repo_with_workspace(&env);
+    let (repo, ws) = repo_with_workspace(&env);
     env.clone("owner/other", "git");
 
     env.rt()
@@ -218,12 +277,13 @@ fn rm_removes_every_workspace() {
         .success();
 
     assert!(!repo.exists());
-    assert!(!agent.exists());
-    assert!(env.dev_path("owner/other/.git").is_dir());
+    assert!(!ws.exists());
+    assert!(!env.dev_path("owner/repo").exists());
+    assert!(env.dev_workspace("owner/other").join(".git").is_dir());
     let assert = env.rt().arg("list").assert().success();
     assert_eq!(
         stdout(&assert),
-        format!("{}\n", env.dev_path("owner/other").display())
+        format!("{}\n", env.dev_workspace("owner/other").display())
     );
 }
 
@@ -260,5 +320,5 @@ fn rm_unknown_repository_fails() {
         "{}",
         stderr(&assert)
     );
-    assert!(env.dev_path("owner/repo").is_dir());
+    assert!(env.dev_workspace("owner/repo").is_dir());
 }

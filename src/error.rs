@@ -105,9 +105,20 @@ pub struct UnimplementedForgeApi(pub String);
 pub struct NotARepositoryError(pub VersionControlSystem, pub String);
 
 #[derive(Debug, Error)]
-#[error("TreeSpace::{0:?} cannot be converted into a WorkspaceTreeSpace")]
-/// Error during the parsing of the configuration.
-pub struct InvalidWorkspaceTreeSpace(pub TreeSpace);
+#[error(
+    "Invalid workspace name {0:?}: it names the directory of the workspace, \
+     next to the \"default\" one"
+)]
+/// A workspace name which cannot name its directory.
+pub struct InvalidWorkspaceNameError(pub String);
+
+#[derive(Debug, Error)]
+#[error(
+    "The repository {0} cannot have the workspace {1}: the repositories of \
+     the {2} tree-space have no workspaces"
+)]
+/// A workspace of a repository in a tree-space without workspaces.
+pub struct NoWorkspaceTreeSpaceError(pub String, pub String, pub String);
 
 #[derive(Debug, Error)]
 #[error("TreeSpace::{0:?} cannot be converted into a ForceTreeSpace")]

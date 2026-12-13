@@ -288,7 +288,7 @@ fn repo_prompt_of_jj_repository() {
     env.jj_conflict(&repo);
     let conflict = prompt(&env, &repo);
 
-    let agent = env.jj_agent_workspace(&repo, "owner/repo");
+    let agent = env.jj_workspace(&repo, "agent");
     let workspace = prompt(&env, &agent);
 
     insta::assert_snapshot!(

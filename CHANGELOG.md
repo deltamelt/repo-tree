@@ -15,10 +15,10 @@ and this project adheres to
   - `dev`: Active (non-archived) repositories with a remote.
   - `local`: Repositories without a remote.
   - `archive`: Archive repositories with a remote.
-  - `agent`: Workspace tree-space, dedicated for agent workspaces.
 
-- Introduction of the "workspace tree-spaces" allowing to have several copies of
-  a same repository on different trees.
+- Repositories of the `dev` tree-space can have several workspaces, Jujutsu
+  workspaces or Git worktrees, all in the directory of the repository: the
+  main one in `default/`, the other ones named after the workspace.
 
 ### Breaking changes
 
@@ -30,6 +30,13 @@ and this project adheres to
   mv ${REPO_TREE_DIR}/dev/local ${REPO_TREE_DIR}
   rt refresh-cacge
   ```
+- The repositories of the `dev` tree-space move into a `default/` directory,
+  `dev/github/owner/repo` becoming `dev/github/owner/repo/default`, and their
+  workspaces next to it, `dev/github/owner/repo/<workspace>`. `rt clean` moves
+  the repositories and their workspaces, those of the former `agent`
+  tree-space included. Run `rt clean --dry-run` to see the moves first. The
+  first command reports a failure to load the repositories cache, whose format
+  changed, and rebuilds it.
 - The host and name filters arguments used in `rt list` or `rt todo *` commands
   are now glob. Previously we were filtering on exact match for the _host_,
   which is still compatible with the glob syntax, but the _name_ filtering was
@@ -62,13 +69,14 @@ None
 - **jj prompt**: Display the tags with the same logic as the bookmarks: tags
   on the parent, current and descendant commits, local, tracked and remote only
   tags, and locally deleted tags pending some action.
-- Add new command `rt workspace add` and `rt workspace rm` to manage our
-  repositories workspace in the different workspace tree-space.
+- Add new command `rt workspace add <NAME>` and `rt workspace rm [NAME]` to add
+  and remove the workspaces of a repository of the `dev` tree-space, next to
+  its main one.
 - **cli**: The help is colored, as the help of cargo: headers, commands and
   options stand out.
 - **resolve**: A repository with several workspaces resolves to its main
-  workspace, with a warning listing the tree-spaces of the other ones, which
-  `--tree` selects.
+  workspace, with a warning listing the other ones, which `--workspace`
+  selects.
 - **identity**: Configure the identities to use in the repositories: a
   `default` identity and identities overriding part of it for a host, a
   directory of a host or a single repository.
@@ -165,12 +173,12 @@ None
   displayed without them instead of making `rt tree` crash.
 - **list**, **todo**: The `--host local` filter, suggested by the help, now
   selects the repositories without remote. It matched nothing.
-- **resolve**: The fzf preview shows the state of the workspace of the
-  tree-space given with `--tree` or `--kind`, instead of the main one, without
-  the warnings of `rt resolve`.
-- **resolve-url**: Return the main workspace of the repository, or the one of
-  the tree-space given with `--tree`, instead of the last workspace found. Exit
-  with code 2 when nothing matches, as `rt resolve` does.
+- **resolve**: The fzf preview shows the state of the workspace given with
+  `--workspace`, instead of the main one, without the warnings of
+  `rt resolve`.
+- **resolve-url**: Return the main workspace of the repository, instead of the
+  last workspace found. Exit with code 2 when nothing matches, as `rt resolve`
+  does.
 - **clone**: Fail when the clone location exists and is not a repository,
   instead of succeeding without printing the location. The error about an
   invalid URL names the URL.
@@ -181,9 +189,7 @@ None
 - **clean**: `rt clean --dry-run` no longer loops forever when there are empty
   directories, it lists them as to be removed. `rt clean` stops with an error
   when an empty directory cannot be removed, instead of looping forever, and
-  names the paths when a repository cannot be moved. Agent workspaces are no
-  longer reported as misplaced, `rt clean` was trying to move them onto their
-  main repository.
+  names the paths when a repository cannot be moved.
 - **clean**: `rt clean --dry-run` no longer changes the repositories: the
   refresh of the cache it does forgot the workspaces whose directory was
   deleted and set the identities.

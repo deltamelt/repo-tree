@@ -8,12 +8,12 @@ expression: out
 ├── dev
 │   ├── example
 │   │   ├── owner
-│   │   │   ├── pocket
+│   │   │   ├── pocket/default
 │   │   │   │       ssh://example.test/owner/pocket.git 󰊢
-│   │   │   └── rocket
+│   │   │   └── rocket/default
 │   │   │           ssh://example.test/owner/rocket.git 󰊢
-│   │   └── solo/tools
+│   │   └── solo/tools/default
 │   │           ssh://example.test/solo/tools.git 󰊢
-│   └── other/x/y
+│   └── other/x/y/default
 │           ssh://other.test/x/y.git 󰊢
 └── local/notes

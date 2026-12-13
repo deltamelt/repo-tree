@@ -24,7 +24,7 @@ scopes = [{ host = 'example.test', path = 'company/' }]
 fn env_with_repo(name: &str) -> (Env, PathBuf) {
     let env = Env::new();
     env.write_config(IDENTITIES);
-    let repo = env.dev_path(name);
+    let repo = env.dev_workspace(name);
     env.git_repo(&repo, Some(&Env::remote_url(name)));
     (env, repo)
 }
@@ -72,7 +72,7 @@ fn show_uses_the_default_identity_out_of_the_scopes() {
 #[test]
 fn show_without_identity_fails() {
     let env = Env::new();
-    let repo = env.dev_path("company/project");
+    let repo = env.dev_workspace("company/project");
     env.git_repo(&repo, Some(&Env::remote_url("company/project")));
 
     let assert = env
@@ -182,7 +182,7 @@ fn apply_dry_run_only_prints_the_changes() {
 fn apply_sets_the_identity_of_a_jujutsu_repository() {
     let env = Env::new();
     env.write_config(IDENTITIES);
-    let repo = env.dev_path("company/project");
+    let repo = env.dev_workspace("company/project");
     env.jj_repo(&repo, Some(&Env::remote_url("company/project")));
 
     env.rt()
@@ -205,7 +205,7 @@ fn apply_sets_the_identity_of_a_jujutsu_repository() {
 #[test]
 fn apply_all_sets_the_identity_of_every_repository() {
     let (env, work) = env_with_repo("company/project");
-    let personal = env.dev_path("other/project");
+    let personal = env.dev_workspace("other/project");
     env.git_repo(&personal, Some(&Env::remote_url("other/project")));
 
     env.rt()

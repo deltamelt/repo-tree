@@ -19,7 +19,8 @@ use crate::colors::ColoredText;
 use crate::config::Config;
 use crate::config::TreeCategory;
 use crate::error::InvalidForceTreeSpace;
-use crate::error::InvalidWorkspaceTreeSpace;
+use crate::error::InvalidWorkspaceNameError;
+use crate::error::NoWorkspaceTreeSpaceError;
 use crate::error::UnexpectedTreeSpaceError;
 use crate::error::UnknownRemoteHostError;
 use crate::repo_id::ExpectedTreeStrategy;
@@ -89,54 +90,24 @@ impl TreeOrganization<'_> {
     }
 }
 
-/// The different kind of tree-space.
-#[derive(Debug, PartialEq, Clone, ValueEnum, EnumIter, EnumDocs)]
-pub enum TreeSpaceKind {
-    /// Tree-space containing main repositories.
-    Main,
-    /// Tree-space containing workspace repositories associated with a main
-    /// repository from the Main tree space type.
-    Workspace,
-}
+/// Name of the directory of the main workspace of a repository, in the
+/// tree-spaces where repositories have workspaces.
+pub const DEFAULT_WORKSPACE_DIR: &str = "default";
 
-impl TreeSpaceKind {
-    /// Is the tree-space of the workspace kind.
-    #[cfg(test)]
-    pub fn is_main(&self) -> bool {
-        matches!(self, Self::Main)
-    }
-
-    /// Is the tree-space of the workspace kind.
-    pub fn is_workspace(&self) -> bool {
-        matches!(self, Self::Workspace)
-    }
-
-    /// CLI completion candidates for a tree space kind argument.
-    pub fn completer() -> ArgValueCompleter {
-        ArgValueCompleter::new(|current: &OsStr| {
-            Self::iter()
-                .filter_map(|kind| {
-                    let name = kind.to_string();
-                    name.starts_with(current.to_str().unwrap_or("")).then_some(
-                        CompletionCandidate::new(kind.to_string())
-                            .help(Some(StyledStr::from(kind.doc()))),
-                    )
-                })
-                .collect()
-        })
-    }
-}
-
-impl Display for TreeSpaceKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Main => "main",
-                Self::Workspace => "workspace",
-            }
-        )
+/// Check that `name` can be the name of a workspace, and therefore the name
+/// of its directory next to the main workspace.
+pub fn check_workspace_name(
+    name: &str,
+) -> Result<(), InvalidWorkspaceNameError> {
+    if name.is_empty()
+        || name == DEFAULT_WORKSPACE_DIR
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+    {
+        Err(InvalidWorkspaceNameError(name.to_string()))
+    } else {
+        Ok(())
     }
 }
 
@@ -159,9 +130,6 @@ pub enum TreeSpace {
     Dev,
     /// Where archived / read-only repositories are stored.
     Archive,
-    /// Tree containing repositories workspaces where agents, which brings
-    /// modification to your repositories, evolves.
-    Agent,
     /// Tree for repositories which exists only locally.
     Local,
 }
@@ -190,12 +158,11 @@ impl TreeSpace {
         )
     }
 
-    /// Obtain the `TreeSpaceKind` associated with the tree-space.
-    pub fn kind(&self) -> TreeSpaceKind {
-        match self {
-            Self::Dev | Self::Local | Self::Archive => TreeSpaceKind::Main,
-            Self::Agent => TreeSpaceKind::Workspace,
-        }
+    /// Find out if the repositories of the tree-space can have several
+    /// workspaces, each in its own directory within the directory of the
+    /// repository.
+    pub fn has_workspaces(&self) -> bool {
+        matches!(self, Self::Dev)
     }
 
     /// Get the tree category associated with the tree space.
@@ -206,7 +173,6 @@ impl TreeSpace {
         match self {
             Self::Dev => &config.tree.dev.category,
             Self::Local => &config.tree.local.category,
-            Self::Agent => &config.tree.agent.category,
             Self::Archive => &config.tree.archive.category,
         }
     }
@@ -218,20 +184,53 @@ impl TreeSpace {
     ) -> TreeOrganization<'config> {
         let category = self.category(config);
         match self {
-            Self::Dev | Self::Agent | Self::Archive => {
+            Self::Dev | Self::Archive => {
                 TreeOrganization::RemoteBased(config, category)
             }
             Self::Local => TreeOrganization::Local(config, category),
         }
     }
 
-    /// Get the expected location of a repository in this tree-space.
+    /// Get the expected location of the directory of a repository in this
+    /// tree-space. In a tree-space with workspaces, it holds the directories
+    /// of the workspaces, see [`Self::workspace_location()`].
     pub fn repo_location(
         &self,
         config: &Config,
         repo_id: &RepoId,
     ) -> Result<PathBuf, Box<dyn Error>> {
         self.organization(config).repo_location(repo_id)
+    }
+
+    /// Get the expected location of a workspace of a repository in this
+    /// tree-space: the main one when `name` is `None`, otherwise the one
+    /// named `name`.
+    pub fn workspace_location(
+        &self,
+        config: &Config,
+        repo_id: &RepoId,
+        name: Option<&str>,
+    ) -> Result<PathBuf, Box<dyn Error>> {
+        let repo_location = self.repo_location(config, repo_id)?;
+
+        if !self.has_workspaces() {
+            return match name {
+                None => Ok(repo_location),
+                Some(name) => Err(Box::new(NoWorkspaceTreeSpaceError(
+                    repo_id.name.clone(),
+                    name.to_string(),
+                    self.name(config).clone(),
+                ))),
+            };
+        }
+
+        Ok(match name {
+            None => repo_location.join(DEFAULT_WORKSPACE_DIR),
+            Some(name) => {
+                check_workspace_name(name)?;
+                repo_location.join(name)
+            }
+        })
     }
 
     /// Get the representation for this tree-space.
@@ -299,69 +298,6 @@ impl Display for TreeSpaceDisplay<'_, '_> {
     }
 }
 
-/// Enum for CLI arguments where you can specify a workspace tree-space.
-#[derive(Debug, Clone, ValueEnum, EnumIter)]
-pub enum WorkspaceTreeSpace {
-    /// Tree containing repositories workspaces where agents, which brings
-    /// modification to your repositories, evolves.
-    Agent,
-}
-
-impl WorkspaceTreeSpace {
-    /// CLI completion candidates for a workspace tree space argument.
-    pub fn completer() -> ArgValueCompleter {
-        ArgValueCompleter::new(|current: &OsStr| {
-            Config::load().map_or(Vec::new(), |config| {
-                WorkspaceTreeSpace::iter()
-                    .filter_map(|wts| {
-                        let tree_space: TreeSpace = wts.into();
-                        if matches!(tree_space.kind(), TreeSpaceKind::Workspace)
-                        {
-                            tree_space
-                                .into_completion_candidate(&config, current)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<CompletionCandidate>>()
-            })
-        })
-    }
-}
-
-impl Display for WorkspaceTreeSpace {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Agent => "agent",
-            }
-        )
-    }
-}
-
-impl From<WorkspaceTreeSpace> for TreeSpace {
-    fn from(value: WorkspaceTreeSpace) -> Self {
-        match value {
-            WorkspaceTreeSpace::Agent => Self::Agent,
-        }
-    }
-}
-
-impl TryFrom<TreeSpace> for WorkspaceTreeSpace {
-    type Error = InvalidWorkspaceTreeSpace;
-
-    fn try_from(value: TreeSpace) -> Result<Self, Self::Error> {
-        match value {
-            TreeSpace::Agent => Ok(Self::Agent),
-            TreeSpace::Dev | TreeSpace::Local | TreeSpace::Archive => {
-                Err(InvalidWorkspaceTreeSpace(value))
-            }
-        }
-    }
-}
-
 /// Possible values to force the tree-space one repository can be added in to.
 #[derive(Clone, Debug, ValueEnum, EnumIter)]
 pub enum ForceTreeSpace {
@@ -399,9 +335,7 @@ impl TryFrom<TreeSpace> for ForceTreeSpace {
         match value {
             TreeSpace::Dev => Ok(Self::Dev),
             TreeSpace::Archive => Ok(Self::Archive),
-            TreeSpace::Agent | TreeSpace::Local => {
-                Err(InvalidForceTreeSpace(value))
-            }
+            TreeSpace::Local => Err(InvalidForceTreeSpace(value)),
         }
     }
 }
@@ -468,45 +402,14 @@ mod tests {
     }
 
     #[test]
-    fn check_tree_space_into_workspace_tree_space() {
-        for tree_space in TreeSpace::iter().filter(|t| t.kind().is_workspace())
-        {
-            match <TreeSpace as TryInto<WorkspaceTreeSpace>>::try_into(
-                tree_space,
-            ) {
-                Ok(_) => (),
-                Err(err) => {
-                    panic!("{err}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn check_workspace_tree_space_into_tree_space() {
-        for workspace_tree_space in WorkspaceTreeSpace::iter() {
-            let tree_space = <WorkspaceTreeSpace as Into<TreeSpace>>::into(
-                workspace_tree_space.clone(),
-            );
-            assert!(
-                tree_space.kind().is_workspace(),
-                "{workspace_tree_space:?} convert into {tree_space:?} which \
-                 is not of kind 'workspace' but {:?}",
-                tree_space.kind()
-            );
-        }
-    }
-
-    #[test]
     fn check_force_tree_space_into_tree_space() {
         for force_tree_space in ForceTreeSpace::iter() {
             let tree_space: TreeSpace = force_tree_space.clone().into();
-            let kind = tree_space.kind();
 
-            assert!(
-                kind.is_main(),
-                "{force_tree_space:?} convert into {tree_space:?} which is \
-                 not of kind 'main' but {kind:?}"
+            assert_ne!(
+                tree_space,
+                TreeSpace::Local,
+                "{force_tree_space:?} converts into the local tree-space"
             );
         }
     }
@@ -523,20 +426,12 @@ mod tests {
 
     #[test]
     fn invalid_tree_space_conversions_fail() {
-        for tree_space in [TreeSpace::Local, TreeSpace::Agent] {
-            let error = ForceTreeSpace::try_from(tree_space.clone())
-                .expect_err("not a force tree-space");
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "TreeSpace::{tree_space:?} cannot be converted into a \
-                     ForceTreeSpace"
-                )
-            );
-        }
-        for tree_space in TreeSpace::iter().filter(|t| t.kind().is_main()) {
-            assert!(WorkspaceTreeSpace::try_from(tree_space).is_err());
-        }
+        let error = ForceTreeSpace::try_from(TreeSpace::Local)
+            .expect_err("not a force tree-space");
+        assert_eq!(
+            error.to_string(),
+            "TreeSpace::Local cannot be converted into a ForceTreeSpace"
+        );
     }
 
     #[test]
@@ -548,17 +443,6 @@ mod tests {
         let strategy: ExpectedTreeStrategy =
             Some(ForceTreeSpace::Archive).into();
         assert!(matches!(strategy, ExpectedTreeStrategy::ForceArchive));
-    }
-
-    #[test]
-    fn tree_space_from_path_agent() {
-        let config = Config::test_default();
-
-        check_tree_space_from_path(
-            &config,
-            &config.tree.agent.category,
-            Some(&TreeSpace::Agent),
-        );
     }
 
     #[test]
@@ -611,7 +495,6 @@ mod tests {
         for (tree_space, expected) in [
             (TreeSpace::Dev, "/home/user/work/dev/test/foo/bar"),
             (TreeSpace::Archive, "/home/user/work/archive/test/foo/bar"),
-            (TreeSpace::Agent, "/home/user/work/agent/test/foo/bar"),
         ] {
             assert_eq!(
                 location(&tree_space, &id).expect("valid location"),
@@ -642,8 +525,7 @@ mod tests {
             location(&TreeSpace::Local, &id).expect("valid location"),
             PathBuf::from("/home/user/work/local/project")
         );
-        for tree_space in [TreeSpace::Dev, TreeSpace::Archive, TreeSpace::Agent]
-        {
+        for tree_space in [TreeSpace::Dev, TreeSpace::Archive] {
             assert!(
                 location(&tree_space, &id)
                     .expect_err("no remote")
@@ -693,11 +575,67 @@ mod tests {
             TreeSpace::Archive.doc(),
             "Where archived / read-only repositories are stored."
         );
-        // Multi-line doc comments are joined with spaces.
+    }
+
+    #[test]
+    fn workspaces_are_in_the_repository_directory_of_dev() {
+        let config = Config::test_default();
+        let id = RepoId::from_remote_url("git@test.com:foo/bar.git")
+            .expect("valid URL");
+        let location = |tree_space: TreeSpace, name: Option<&str>| {
+            tree_space
+                .workspace_location(&config, &id, name)
+                .map(|p| p.display().to_string())
+                .map_err(|e| e.to_string())
+        };
+
         assert_eq!(
-            TreeSpace::Agent.doc(),
-            "Tree containing repositories workspaces where agents, which \
-             brings modification to your repositories, evolves."
+            location(TreeSpace::Dev, None).as_deref(),
+            Ok("/home/user/work/dev/test/foo/bar/default")
         );
+        assert_eq!(
+            location(TreeSpace::Dev, Some("feature")).as_deref(),
+            Ok("/home/user/work/dev/test/foo/bar/feature")
+        );
+        assert_eq!(
+            location(TreeSpace::Archive, None).as_deref(),
+            Ok("/home/user/work/archive/test/foo/bar")
+        );
+        assert_eq!(
+            location(TreeSpace::Archive, Some("feature")),
+            Err("The repository foo/bar cannot have the workspace feature: \
+                 the repositories of the archive tree-space have no \
+                 workspaces"
+                .to_string())
+        );
+    }
+
+    #[test]
+    fn local_repositories_have_no_workspaces() {
+        let config = Config::test_default();
+        let id = RepoId::from_repo(&PathBuf::from("/somewhere/project"), None)
+            .expect("valid directory name");
+
+        assert_eq!(
+            TreeSpace::Local
+                .workspace_location(&config, &id, None)
+                .expect("valid location"),
+            PathBuf::from("/home/user/work/local/project")
+        );
+        assert!(
+            TreeSpace::Local
+                .workspace_location(&config, &id, Some("ws"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn invalid_workspace_names_are_refused() {
+        for name in ["", "default", ".", "..", "a/b"] {
+            assert!(check_workspace_name(name).is_err(), "{name:?}");
+        }
+        for name in ["feature", "sg90", ".hidden", "a.b"] {
+            assert!(check_workspace_name(name).is_ok(), "{name:?}");
+        }
     }
 }

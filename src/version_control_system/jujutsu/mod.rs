@@ -94,6 +94,18 @@ impl VcsRepository for JujutsuVcs<'_> {
         Ok(index.is_file().then_some(index))
     }
 
+    fn common_dir(&self) -> Result<PathBuf, Box<dyn Error>> {
+        Ok(get_repo_dir(&get_jj_dir(self.workspace.path()))?.canonicalize()?)
+    }
+
+    fn workspace_name(&self) -> Result<Option<String>, Box<dyn Error>> {
+        workspace::name(self.workspace.path())
+    }
+
+    fn list_workspaces(&self) -> Result<Vec<VcsWorkspace>, Box<dyn Error>> {
+        workspace::list_from_store(self.workspace.path())
+    }
+
     fn get_remotes(&self) -> Result<Vec<VcsRemote>, Box<dyn Error>> {
         git::get_remotes(self.workspace.path())
     }

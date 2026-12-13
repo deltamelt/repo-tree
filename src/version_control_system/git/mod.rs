@@ -93,6 +93,18 @@ impl VcsRepository for GitVcs<'_> {
         Ok(worktrees.is_dir().then_some(worktrees))
     }
 
+    fn common_dir(&self) -> Result<PathBuf, Box<dyn Error>> {
+        worktree::common_dir(self.workspace.path())
+    }
+
+    fn workspace_name(&self) -> Result<Option<String>, Box<dyn Error>> {
+        Ok(worktree::name(self.workspace.path()))
+    }
+
+    fn list_workspaces(&self) -> Result<Vec<VcsWorkspace>, Box<dyn Error>> {
+        worktree::list(&worktree::common_dir(self.workspace.path())?)
+    }
+
     fn get_remotes(&self) -> Result<Vec<VcsRemote>, Box<dyn Error>> {
         let repo = self.get_repository()?;
         Ok(repo

@@ -6,4 +6,4 @@ expression: "[clean, bookmarks, deleted, conflict, workspace].join(\"\\n\")"
 ┣━┫󰊢||owner/repo|󰫍feature
 ┣━┫󰊢||owner/repo|󰫍feature|󰠙main
 ┣━┫󰊢||owner/repo|󰠙main|󰝧
-┣━┫󰊢|󰚩|owner/repo|󰫍main@origin v1|󰠙main|󰝧|agent@
+┣━┫󰊢||owner/repo|󰫍main@origin v1|󰠙main|󰝧|agent@
