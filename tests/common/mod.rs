@@ -34,6 +34,9 @@ pub const HOST: &str = "example.test";
 /// infinite loop fails the test instead of hanging.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
+/// URL of the forge APIs when a test gives none: nothing listens there.
+const UNREACHABLE_API: &str = "http://127.0.0.1:9";
+
 /// Isolated environment in which `rt`, `git` and `jj` are run.
 pub struct Env {
     /// Owner of every file of the environment, removed on drop.
@@ -182,6 +185,11 @@ impl Env {
             ("JJ_TIMESTAMP", "2026-01-01T00:00:00Z".into()),
             ("LANG", "C".into()),
             ("TERM", "dumb".into()),
+            // No test reaches a real forge: the ones asking a forge give
+            // the URL of their fake server.
+            ("RT_GITHUB_API_URL", UNREACHABLE_API.into()),
+            ("RT_GITLAB_API_URL", UNREACHABLE_API.into()),
+            ("RT_FORGEJO_API_URL", UNREACHABLE_API.into()),
         ]
     }
 
