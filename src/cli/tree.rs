@@ -13,6 +13,7 @@ use crate::repository::Repository;
 use crate::repository::Workspace;
 use crate::tree_space::TreeSpace;
 use crate::ui::Ui;
+use crate::utils::print_paged;
 use crate::version_control_system::git::SubmoduleInfo;
 
 /// Display a tree of your repo tree.
@@ -24,6 +25,9 @@ pub struct TreeArgs {
     /// Force recreating the cache.
     #[arg(short = 'R', long, global = true)]
     refresh_cache: bool,
+    /// Print the tree without the pager, which is used on a terminal.
+    #[arg(long)]
+    no_pager: bool,
 }
 
 /// The different states a directory entry in the tree might take.
@@ -336,13 +340,16 @@ impl Display for RootDirectory<'_, '_> {
 
 /// Execute the `rt tree` command.
 pub fn run(ui: &Ui<'_>, config: &Config, args: &TreeArgs) -> i32 {
-    println!(
-        "{}",
-        RootDirectory::new(
-            config,
-            &RepoTree::load(ui, config, args.refresh_cache),
-            args.tree.as_ref(),
-        )
+    print_paged(
+        &format!(
+            "{}\n",
+            RootDirectory::new(
+                config,
+                &RepoTree::load(ui, config, args.refresh_cache),
+                args.tree.as_ref(),
+            )
+        ),
+        args.no_pager,
     );
 
     0

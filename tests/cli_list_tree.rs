@@ -187,3 +187,69 @@ fn tree_view_shows_how_far_submodules_are_from_the_recorded_commit() {
         format!("{} not checked out", recorded("missing"))
     );
 }
+
+/// Environment with the repository `owner/repo`, and the fake pager
+/// `fake-pager` writing `$LESS` then what it is given to `pager.out`.
+fn paged_env() -> (Env, std::path::PathBuf) {
+    let env = Env::new();
+    env.git_repo(
+        &env.dev_workspace("owner/repo"),
+        Some(&Env::remote_url("owner/repo")),
+    );
+    let out = env.outside.join("pager.out");
+    env.fake_bin(
+        "fake-pager",
+        &format!(
+            "printf 'LESS=%s\\n' \"$LESS\" > '{0}'\ncat >> '{0}'",
+            out.display()
+        ),
+    );
+    (env, out)
+}
+
+#[test]
+fn tree_on_a_terminal_goes_through_the_pager() {
+    let (env, out) = paged_env();
+
+    let tty = env.rt_tty(&["tree"], &[("PAGER", "fake-pager")]);
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    let paged = std::fs::read_to_string(&out).expect("the pager was run");
+    // As Git, less quits when the tree fits, and keeps the colors.
+    assert!(paged.starts_with("LESS=FRX\n"), "{paged}");
+    assert!(paged.contains("repo"), "{paged}");
+}
+
+#[test]
+fn tree_without_pager() {
+    let (env, out) = paged_env();
+
+    let tty = env.rt_tty(&["tree", "--no-pager"], &[("PAGER", "fake-pager")]);
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    assert!(screen.contains("repo"), "{screen}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn tree_not_on_a_terminal_is_not_paged() {
+    let (env, out) = paged_env();
+
+    let assert = env.rt().env("PAGER", "fake-pager").arg("tree").assert();
+
+    assert!(common::stdout(&assert).contains("repo"));
+    assert!(!out.exists());
+}
+
+#[test]
+fn tree_is_printed_when_the_pager_is_missing() {
+    let (env, _) = paged_env();
+
+    let tty = env.rt_tty(&["tree"], &[("PAGER", "no-such-pager")]);
+    let (code, screen) = tty.wait();
+
+    assert_eq!(code, 0, "{screen}");
+    assert!(screen.contains("repo"), "{screen}");
+}
