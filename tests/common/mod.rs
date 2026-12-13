@@ -238,10 +238,16 @@ impl Env {
         format!("ssh://{HOST}/{name}.git")
     }
 
-    /// Path in the tree of a repository of the `dev` tree-space cloned from
-    /// the remote `name`.
+    /// Path in the tree of the directory of a repository of the `dev`
+    /// tree-space cloned from the remote `name`, which holds its workspaces.
     pub fn dev_path(&self, name: &str) -> PathBuf {
         self.root.join("dev/example").join(name)
+    }
+
+    /// Path in the tree of the main workspace of a repository of the `dev`
+    /// tree-space cloned from the remote `name`.
+    pub fn dev_workspace(&self, name: &str) -> PathBuf {
+        self.dev_path(name).join("default")
     }
 
     /// Create the bare remote `name` (e.g. `owner/repo`) with one commit on
@@ -303,7 +309,7 @@ impl Env {
             .args(["clone", "--vcs", vcs, &url])
             .assert()
             .success();
-        self.dev_path(name)
+        self.dev_workspace(name)
     }
 
     /// Change ID of the revision `revision` of the jj repository `repo`.
@@ -333,23 +339,21 @@ impl Env {
         self.jj(repo, &["new", &a, &b]);
     }
 
-    /// Add the agent workspace of the jj repository `main` of the dev
-    /// tree-space named `name`, returning its path.
-    pub fn jj_agent_workspace(&self, main: &Path, name: &str) -> PathBuf {
-        let agent = self.root.join("agent/example").join(name);
-        fs::create_dir_all(agent.parent().expect("has a parent"))
-            .expect("cannot create directory");
+    /// Add the workspace `name` of the jj repository `main`, next to it,
+    /// returning its path.
+    pub fn jj_workspace(&self, main: &Path, name: &str) -> PathBuf {
+        let path = main.parent().expect("has a parent").join(name);
         self.jj(
             main,
             &[
                 "workspace",
                 "add",
                 "--name",
-                "agent",
-                agent.to_str().expect("UTF-8 path"),
+                name,
+                path.to_str().expect("UTF-8 path"),
             ],
         );
-        agent
+        path
     }
 
     /// Install a fake executable `name` running the shell `script`.

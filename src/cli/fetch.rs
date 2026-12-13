@@ -42,7 +42,7 @@ pub fn fetch_repo(
     if !quiet {
         println!("Fetching repository {}", repository.id.display(config));
     }
-    let workspace = repository.get_main_workspace(ui);
+    let workspace = repository.get_main_workspace();
     for submodule in repository.submodules(workspace)? {
         let root = submodule.abs_path();
         let repository = Repository::try_new(config, &root)?;

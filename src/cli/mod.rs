@@ -37,7 +37,6 @@ use crate::repository::Repository;
 use crate::repository::Workspace;
 use crate::resolve::ResolveFilter;
 use crate::resolve::resolve;
-use crate::tree_space::TreeSpaceKind;
 use crate::ui::Ui;
 use crate::ui_error;
 
@@ -150,13 +149,7 @@ fn get_current_repo_or_main<'repo_tree>(
     Box<dyn Error>,
 > {
     if let Some(repo_id) = repo_id {
-        resolve(
-            ui,
-            config,
-            repo_tree,
-            Some(repo_id),
-            &ResolveFilter::TreeSpaceKind(TreeSpaceKind::Main),
-        )
+        resolve(ui, config, repo_tree, Some(repo_id), &ResolveFilter::All)
     } else {
         Ok(repo_tree.get_workspace(&get_cwd(ui)))
     }

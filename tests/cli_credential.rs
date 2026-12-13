@@ -77,7 +77,7 @@ fn get_gives_the_token_of_the_identity_of_the_path() {
 #[test]
 fn get_without_path_uses_the_current_repository() {
     let env = env_with_secrets(0o600);
-    let repo = env.dev_path("company/project");
+    let repo = env.dev_workspace("company/project");
     env.git_repo(&repo, Some(&Env::remote_url("company/project")));
 
     let assert = env
@@ -164,7 +164,7 @@ fn readable_secrets_are_reported() {
 #[test]
 fn git_gets_the_token_from_the_helper() {
     let env = env_with_secrets(0o600);
-    let repo = env.dev_path("company/project");
+    let repo = env.dev_workspace("company/project");
     env.git_repo(&repo, None);
 
     let output = env

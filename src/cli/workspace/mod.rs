@@ -1,4 +1,4 @@
-//! Sub-commands dedicated for repositories in workspace tree-spaces.
+//! Manage the workspaces of the repositories.
 use clap::Args;
 use clap::Subcommand;
 
@@ -8,7 +8,8 @@ use crate::ui::Ui;
 mod add;
 mod rm;
 
-/// Actions for repositories in workspace tree-spaces.
+/// Manage the workspaces of a repository: the directories, next to its main
+/// workspace, where other versions of it are checked out.
 #[allow(clippy::missing_docs_in_private_items)]
 #[derive(Args)]
 pub struct WorkspaceArgs {
@@ -26,7 +27,7 @@ enum WorkspaceAction {
     Rm(rm::WorkspaceRmArgs),
 }
 
-/// Execute `rt git` sub-commands.
+/// Execute `rt workspace` sub-commands.
 pub fn run(ui: &Ui<'_>, config: &Config, args: WorkspaceArgs) -> i32 {
     match args.action {
         WorkspaceAction::Add(args) => add::run(ui, config, args),

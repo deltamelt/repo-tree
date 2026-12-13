@@ -8,7 +8,6 @@ use crate::resolve::ResolveFilter;
 use crate::resolve::resolve;
 use crate::resolve::resolve_completer;
 use crate::tree_space::TreeSpace;
-use crate::tree_space::TreeSpaceKind;
 use crate::ui::Ui;
 
 /// Resolve the name of a repository into its path.
@@ -19,11 +18,11 @@ pub struct ResolveArgs {
     #[arg(add=resolve_completer())]
     repo_id: Option<String>,
     /// Precise the tree-space from which you want the repository.
-    #[arg(short, long, conflicts_with="kind", add=TreeSpace::completer())]
+    #[arg(short, long, conflicts_with = "workspace", add = TreeSpace::completer())]
     tree: Option<TreeSpace>,
-    /// Precise the kind of tree-space from which you want the repository.
-    #[arg(short, long, conflicts_with="tree", add=TreeSpaceKind::completer())]
-    kind: Option<TreeSpaceKind>,
+    /// Resolve to the workspace with this name instead of the main one.
+    #[arg(short, long, conflicts_with = "tree")]
+    workspace: Option<String>,
     /// Force recreating the cache.
     #[arg(short = 'R', long, global = true)]
     refresh_cache: bool,
@@ -32,7 +31,8 @@ pub struct ResolveArgs {
 /// Execute the `rt resolve` command.
 pub fn run(ui: &Ui<'_>, config: &Config, args: ResolveArgs) -> i32 {
     let repo_tree = RepoTree::load(ui, config, args.refresh_cache);
-    let Ok(filter) = ResolveFilter::from_cli_args(args.tree, args.kind) else {
+    let Ok(filter) = ResolveFilter::from_cli_args(args.tree, args.workspace)
+    else {
         panic!(
             "Arguments should have been mutually conflicting and managed by \
              clap."

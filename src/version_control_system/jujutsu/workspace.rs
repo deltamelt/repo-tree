@@ -57,6 +57,69 @@ fn parse_workspace_list(
         .collect()
 }
 
+/// Read the workspaces recorded in the workspace store of the repository the
+/// workspace `workspace_path` belongs to, with their absolute path. Return
+/// them with the root of the main workspace.
+fn read_workspaces(
+    workspace_path: &Path,
+) -> Result<(PathBuf, Vec<VcsWorkspace>), Box<dyn Error>> {
+    let repo_dir = get_repo_dir(&get_jj_dir(workspace_path))?.canonicalize()?;
+    let main_root = repo_dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| {
+            format!("Unexpected Jujutsu repository {}", repo_dir.display())
+        })?
+        .to_path_buf();
+    let workspaces = read_store(&repo_dir.join("workspace_store"))?
+        .into_iter()
+        .map(|entry| VcsWorkspace {
+            name: entry.name,
+            path: normalize(&repo_dir.join(entry.path)),
+        })
+        .collect();
+
+    Ok((main_root, workspaces))
+}
+
+/// List the workspaces of the repository the workspace `workspace_path`
+/// belongs to, other than the main one, from its workspace store.
+pub fn list_from_store(
+    workspace_path: &Path,
+) -> Result<Vec<VcsWorkspace>, Box<dyn Error>> {
+    let (main_root, workspaces) = read_workspaces(workspace_path)?;
+
+    Ok(workspaces
+        .into_iter()
+        .filter(|w| w.path != main_root)
+        .collect())
+}
+
+/// Get the name of the workspace at `workspace_path`, `None` for the main
+/// workspace, which holds the repository. A workspace missing from the
+/// workspace store is named after its directory.
+pub fn name(workspace_path: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    if get_jj_dir(workspace_path).join("repo").is_dir() {
+        return Ok(None);
+    }
+
+    let path = workspace_path.canonicalize()?;
+    let (_, workspaces) = read_workspaces(workspace_path)?;
+
+    Ok(Some(
+        workspaces
+            .into_iter()
+            .find(|w| w.path == path)
+            .map(|w| w.name)
+            .or_else(|| {
+                path.file_name().and_then(|n| n.to_str()).map(String::from)
+            })
+            .ok_or_else(|| {
+                format!("No workspace name for {}", path.display())
+            })?,
+    ))
+}
+
 /// Add a new workspace.
 pub fn add_workspace(
     repo_path: &Path,

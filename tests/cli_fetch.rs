@@ -81,7 +81,7 @@ fn fetch_submodules() {
         .args(["clone", "--vcs", "git", &main_url])
         .assert()
         .success();
-    let main = env.dev_path("owner/main");
+    let main = env.dev_workspace("owner/main");
     let sub_commit = push_commit(&env, "owner/sub");
 
     let assert = env.rt().arg("fetch").assert().success();

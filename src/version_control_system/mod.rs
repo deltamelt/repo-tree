@@ -18,6 +18,7 @@ use crate::config::ResolvedIdentity;
 use crate::prompt::Prompt;
 use crate::repo_state::RepoState;
 use crate::repository::Workspace;
+use crate::utils::normalize;
 
 #[derive(
     Debug, Copy, Clone, PartialEq, Default, ValueEnum, Serialize, Deserialize,
@@ -243,6 +244,19 @@ pub trait VcsRepository {
     /// workspace is added, if there is one.
     fn get_workspace_store(&self) -> Result<Option<PathBuf>, Box<dyn Error>>;
 
+    /// Get the directory of the version control system shared by all the
+    /// workspaces of the repository.
+    fn common_dir(&self) -> Result<PathBuf, Box<dyn Error>>;
+
+    /// Get the name of the workspace, `None` for the main workspace of the
+    /// repository. Only files are read.
+    fn workspace_name(&self) -> Result<Option<String>, Box<dyn Error>>;
+
+    /// List the workspaces of the repository other than the main one. Only
+    /// files are read, so that this is cheap enough to be done for all the
+    /// repositories.
+    fn list_workspaces(&self) -> Result<Vec<VcsWorkspace>, Box<dyn Error>>;
+
     /// Get the configured remotes of the repository.
     fn get_remotes(&self) -> Result<Vec<VcsRemote>, Box<dyn Error>>;
 
@@ -335,6 +349,58 @@ pub fn relocate(moves: &[Move], path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
+/// Move the directory `from` to `to`, creating the parent directories of
+/// `to`. `to` may be inside `from`: `from` is then moved aside first. Return
+/// the move done, with canonical paths.
+pub fn move_dir(from: &Path, to: &Path) -> Result<Move, Box<dyn Error>> {
+    let source = from.canonicalize()?;
+    let parent = to.parent().ok_or("no parent directory")?;
+    let name = to.file_name().ok_or("no directory name")?;
+    let target = normalize(to);
+    let into_itself = target.starts_with(&source) || target.starts_with(from);
+
+    // A directory cannot be moved into itself.
+    let current = if into_itself {
+        let mut aside = source.as_os_str().to_os_string();
+        aside.push(".rt-move");
+        let aside = PathBuf::from(aside);
+        if aside.exists() {
+            return Err(format!(
+                "{} already exists, cannot move the directory aside",
+                aside.display()
+            )
+            .into());
+        }
+        fs::rename(&source, &aside)?;
+        aside
+    } else {
+        source.clone()
+    };
+
+    let result = (|| -> Result<PathBuf, Box<dyn Error>> {
+        fs::create_dir_all(parent)?;
+        let to = parent.canonicalize()?.join(name);
+        // Renaming onto an empty directory would succeed.
+        if to.exists() {
+            return Err(format!("{} already exists", to.display()).into());
+        }
+        fs::rename(&current, &to)?;
+        Ok(to)
+    })();
+
+    match result {
+        Ok(to) => Ok(Move { from: source, to }),
+        Err(err) => {
+            if into_itself {
+                // Put the directory back where it was, the directories
+                // created for the destination are left empty for rt clean.
+                fs::rename(&current, &source)?;
+            }
+            Err(err)
+        }
+    }
+}
+
 /// Move directories, creating the parent directories of their destination.
 /// Stop at the first failure. Return the moves done, with canonical paths,
 /// and the failure if any, so that the caller can update what moved even
@@ -345,18 +411,7 @@ pub fn rename_dirs(
     let mut done = Vec::new();
 
     for (from, to) in moves {
-        let result = (|| -> Result<Move, Box<dyn Error>> {
-            let from = from.canonicalize()?;
-            let parent = to.parent().ok_or("no parent directory")?;
-            fs::create_dir_all(parent)?;
-            let to = parent
-                .canonicalize()?
-                .join(to.file_name().ok_or("no directory name")?);
-            fs::rename(&from, &to)?;
-            Ok(Move { from, to })
-        })();
-
-        match result {
+        match move_dir(from, to) {
             Ok(done_move) => done.push(done_move),
             Err(err) => {
                 return (
@@ -438,6 +493,44 @@ mod tests {
             VersionControlSystem::try_new(&worktree),
             Some((VersionControlSystem::Git, false))
         );
+    }
+
+    #[test]
+    fn move_dir_into_itself() {
+        let dir = tempfile::tempdir().expect("cannot create directory");
+        let root = dir.path().canonicalize().expect("canonical path");
+        let repo = root.join("o/r");
+        fs::create_dir_all(repo.join(".git")).expect("cannot create dir");
+        fs::write(repo.join("file"), "").expect("cannot write file");
+
+        let done = move_dir(&repo, &repo.join("default")).expect("movable");
+
+        assert_eq!(
+            done,
+            Move {
+                from: repo.clone(),
+                to: repo.join("default"),
+            }
+        );
+        assert!(repo.join("default/.git").is_dir());
+        assert!(repo.join("default/file").is_file());
+        assert!(!root.join("o/r.rt-move").exists());
+    }
+
+    #[test]
+    fn move_dir_onto_existing_directory_fails() {
+        let dir = tempfile::tempdir().expect("cannot create directory");
+        let root = dir.path().canonicalize().expect("canonical path");
+        fs::create_dir_all(root.join("a/file")).expect("cannot create dir");
+        fs::create_dir_all(root.join("b")).expect("cannot create dir");
+
+        assert!(move_dir(&root.join("a"), &root.join("b")).is_err());
+        assert!(root.join("a/file").is_dir());
+
+        // Moving into itself needs to move the directory aside.
+        fs::create_dir_all(root.join("a.rt-move")).expect("cannot create");
+        assert!(move_dir(&root.join("a"), &root.join("a/default")).is_err());
+        assert!(root.join("a/file").is_dir());
     }
 
     #[test]

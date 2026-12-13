@@ -58,7 +58,10 @@ fn utils_are_only_generated_for_zsh() {
 fn repository_identifiers_are_completed() {
     let env = common::Env::new();
     for name in ["owner/rocket", "owner/pocket"] {
-        env.git_repo(&env.dev_path(name), Some(&common::Env::remote_url(name)));
+        env.git_repo(
+            &env.dev_workspace(name),
+            Some(&common::Env::remote_url(name)),
+        );
     }
 
     let assert = env
