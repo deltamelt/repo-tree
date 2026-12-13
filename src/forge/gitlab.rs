@@ -4,6 +4,7 @@
 use std::error::Error;
 
 use async_trait::async_trait;
+use reqwest::Method;
 use serde::Deserialize;
 
 use super::ForgeApi;
@@ -166,6 +167,25 @@ impl ForgeApi for GitLabApi {
         };
 
         Ok(projects.into_iter().map(Into::into).collect())
+    }
+
+    async fn set_archived(
+        &self,
+        name: &str,
+        archived: bool,
+    ) -> Result<ForgeRepository, Box<dyn Error>> {
+        let action = if archived { "archive" } else { "unarchive" };
+
+        Ok(self
+            .0
+            .send::<Project>(
+                Method::POST,
+                &format!("{}/{action}", project_path(name)?),
+                &[],
+                None,
+            )
+            .await?
+            .into())
     }
 }
 

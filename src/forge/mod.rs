@@ -73,6 +73,14 @@ pub trait ForgeApi {
         &self,
         query: &str,
     ) -> Result<Vec<ForgeRepository>, Box<dyn Error>>;
+
+    /// Archive the repository named `name`, or unarchive it, and get it as
+    /// it is then.
+    async fn set_archived(
+        &self,
+        name: &str,
+        archived: bool,
+    ) -> Result<ForgeRepository, Box<dyn Error>>;
 }
 
 impl Forge {
@@ -262,6 +270,40 @@ impl Forges {
         }
 
         Ok(repositories)
+    }
+
+    /// Archive the repository on its forge, or unarchive it, keeping the
+    /// answer of the forge as the repository.
+    pub async fn set_archived(
+        &mut self,
+        ui: &Ui<'_>,
+        config: &Config,
+        repo_id: &RepoId,
+        archived: bool,
+    ) -> Result<&ForgeRepository, Box<dyn Error>> {
+        let repository = self
+            .api(ui, config, repo_id)
+            .await?
+            .set_archived(&repo_id.name, archived)
+            .await
+            .map_err(|err| {
+                format!(
+                    "Unable to {} {} on its forge: {err}",
+                    if archived { "archive" } else { "unarchive" },
+                    repo_id.display(config)
+                )
+            })?;
+        let host = repo_id
+            .remote
+            .as_ref()
+            .map_or(String::new(), |remote| remote.host_url.clone());
+        let key = (host, repo_id.name.clone());
+        self.repositories.insert(key.clone(), repository);
+
+        Ok(self
+            .repositories
+            .get(&key)
+            .expect("the repository was just inserted"))
     }
 
     /// Get the repository as the forge of its host describes it. Asked to

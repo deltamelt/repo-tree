@@ -685,3 +685,270 @@ fn clone_searches_forgejo_and_adds_the_parent_of_a_fork() {
     assert_eq!(requests[0].path, "/repos/search?q=repo&limit=50");
     assert_eq!(requests[1].path, "/repos/owner/repo");
 }
+
+/// Run `rt <command>` with `args` against the fake API of `variable`.
+fn archive_command(
+    env: &Env,
+    server: &FakeServer,
+    variable: &str,
+    command: &str,
+    args: &[&str],
+) -> assert_cmd::Command {
+    let mut cmd = env.rt();
+    cmd.env(variable, &server.url).arg(command).args(args);
+    cmd
+}
+
+#[test]
+fn archive_archives_on_the_forge_then_moves_to_the_archive() {
+    let env = Env::new();
+    configure_token(&env);
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let (active, archived) = (repository(false), repository(true));
+    let server = FakeServer::start(&[&active, &archived]);
+
+    let assert = archive_command(
+        &env,
+        &server,
+        "RT_GITHUB_API_URL",
+        "archive",
+        &["--yes", "owner/repo"],
+    )
+    .assert()
+    .success();
+
+    let archive = env.root.join("archive/example/owner/repo");
+    let out = stdout(&assert);
+    assert!(out.contains("- owner/repo: archive on its forge"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "- owner/repo: {} => {}",
+            repo.display(),
+            archive.display()
+        )),
+        "{out}\n{}",
+        stderr(&assert)
+    );
+    assert!(archive.join(".git").is_dir());
+    // The parents left empty are removed, not the tree-space.
+    assert!(!env.root.join("dev/example").exists());
+    assert!(env.root.join("dev").is_dir());
+    assert_eq!(
+        server.requests(),
+        [
+            "/repos/owner/repo ".to_string(),
+            r#"/repos/owner/repo {"archived":true}"#.to_string()
+        ]
+    );
+}
+
+#[test]
+fn unarchive_unarchives_a_gitlab_project_then_moves_it_to_dev() {
+    let env = Env::new();
+    configure_token_of(&env, "GitLab");
+    let repo = env.root.join("archive/example/group/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("group/repo")));
+    let (archived, active) =
+        (gitlab_project(true, ""), gitlab_project(false, ""));
+    let server = FakeServer::start(&[&archived, &active]);
+
+    archive_command(
+        &env,
+        &server,
+        "RT_GITLAB_API_URL",
+        "unarchive",
+        &["--yes", "group/repo"],
+    )
+    .assert()
+    .success();
+
+    assert!(env.dev_workspace("group/repo").join(".git").is_dir());
+    let requests = server.received();
+    assert_eq!(requests[1].method, "POST");
+    assert_eq!(requests[1].path, "/projects/group%2Frepo/unarchive");
+}
+
+#[test]
+fn archive_patches_a_forgejo_repository() {
+    let env = Env::new();
+    configure_token_of(&env, "Forgejo");
+    env.git_repo(
+        &env.dev_workspace("owner/repo"),
+        Some(&Env::remote_url("owner/repo")),
+    );
+    let (active, archived) = (repository(false), repository(true));
+    let server = FakeServer::start(&[&active, &archived]);
+
+    archive_command(
+        &env,
+        &server,
+        "RT_FORGEJO_API_URL",
+        "archive",
+        &["--yes", "owner/repo"],
+    )
+    .assert()
+    .success();
+
+    let requests = server.received();
+    assert_eq!(requests[1].method, "PATCH");
+    assert_eq!(requests[1].body, r#"{"archived":true}"#);
+    assert_eq!(
+        requests[1].authorization.as_deref(),
+        Some("token secret-api-token")
+    );
+}
+
+#[test]
+fn archive_of_a_repository_with_workspaces_changes_nothing() {
+    let env = Env::new();
+    configure_token(&env);
+    let repo = env.dev_workspace("owner/repo");
+    env.jj_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let ws = env.jj_workspace(&repo, "ws");
+    let server = FakeServer::start(&[]);
+
+    let assert = archive_command(
+        &env,
+        &server,
+        "RT_GITHUB_API_URL",
+        "archive",
+        &["--yes", "owner/repo"],
+    )
+    .assert()
+    .code(1);
+
+    // The archive has no place for the workspace: the forge is not asked.
+    assert!(
+        stderr(&assert)
+            .contains(&format!("Remove the workspace {}", ws.display())),
+        "{}",
+        stderr(&assert)
+    );
+    assert!(server.received().is_empty());
+    assert!(repo.join(".jj").is_dir());
+    assert!(ws.join(".jj").is_dir());
+}
+
+#[test]
+fn archive_refused_by_the_forge_moves_nothing() {
+    let env = Env::new();
+    configure_token(&env);
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let active = repository(false);
+    let server = FakeServer::start_with_status(&[
+        (200, &active),
+        (
+            403,
+            r#"{"message": "Must have admin rights to Repository."}"#,
+        ),
+    ]);
+
+    let assert = archive_command(
+        &env,
+        &server,
+        "RT_GITHUB_API_URL",
+        "archive",
+        &["--yes", "owner/repo"],
+    )
+    .assert()
+    .code(1);
+
+    assert!(
+        stderr(&assert).contains("Must have admin rights"),
+        "{}",
+        stderr(&assert)
+    );
+    assert!(repo.join(".git").is_dir());
+    server.received();
+}
+
+#[test]
+fn archive_dry_run_changes_nothing() {
+    let env = Env::new();
+    configure_token(&env);
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let active = repository(false);
+    let server = FakeServer::start(&[&active]);
+
+    let assert = archive_command(
+        &env,
+        &server,
+        "RT_GITHUB_API_URL",
+        "archive",
+        &["--dry-run", "owner/repo"],
+    )
+    .assert()
+    .success();
+
+    let out = stdout(&assert);
+    assert!(out.contains("- owner/repo: archive on its forge"), "{out}");
+    assert!(out.contains("archive/example/owner/repo"), "{out}");
+    assert!(repo.join(".git").is_dir());
+    assert_eq!(server.received().len(), 1);
+}
+
+#[test]
+fn archive_asks_before_changing_the_forge() {
+    let env = Env::new();
+    configure_token(&env);
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+    let active = repository(false);
+    let server = FakeServer::start(&[&active]);
+
+    let assert = archive_command(
+        &env,
+        &server,
+        "RT_GITHUB_API_URL",
+        "archive",
+        &["owner/repo"],
+    )
+    .write_stdin("n\n")
+    .assert()
+    .code(1);
+
+    let out = stdout(&assert);
+    assert!(
+        out.contains("Archive owner/repo on example.test? [y/N]"),
+        "{out}"
+    );
+    assert!(out.contains("Aborting."), "{out}");
+    assert!(repo.join(".git").is_dir());
+    assert_eq!(server.received().len(), 1);
+}
+
+#[test]
+fn archive_without_forge_api_only_moves() {
+    let env = Env::new();
+    let repo = env.dev_workspace("owner/repo");
+    env.git_repo(&repo, Some(&Env::remote_url("owner/repo")));
+
+    let assert = env.rt().args(["archive", "owner/repo"]).assert().success();
+
+    assert!(
+        stderr(&assert).contains("rt cannot archive"),
+        "{}",
+        stderr(&assert)
+    );
+    assert!(env.root.join("archive/example/owner/repo/.git").is_dir());
+}
+
+#[test]
+fn local_archive_does_not_ask_the_forge() {
+    let env = Env::new();
+    configure_token(&env);
+    env.git_repo(
+        &env.dev_workspace("owner/repo"),
+        Some(&Env::remote_url("owner/repo")),
+    );
+
+    env.rt()
+        .args(["archive", "--local", "owner/repo"])
+        .assert()
+        .success();
+
+    assert!(env.root.join("archive/example/owner/repo/.git").is_dir());
+}

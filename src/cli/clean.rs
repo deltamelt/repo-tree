@@ -30,7 +30,7 @@ pub struct CleanArgs {
 }
 
 /// Moves of directories, as `(from, to)` paths.
-type Moves = Vec<(PathBuf, PathBuf)>;
+pub type Moves = Vec<(PathBuf, PathBuf)>;
 
 /// Get the moves of the workspaces of the repository which are not where
 /// they belong, under the identifier `renamed` the forge gives it if any.
@@ -84,7 +84,7 @@ fn repository_moves(
 /// Print then, unless in `dry_run`, apply the changes bringing the
 /// repository where it belongs: point its remote to the new name the forge
 /// gives it if `renamed`, and move its workspaces.
-fn move_repository(
+pub fn move_repository(
     repository: &Repository,
     renamed: Option<&RepoId>,
     moves: &Moves,
@@ -124,7 +124,7 @@ fn move_repository(
 
 /// Remove the directories the `moves` of the workspaces of the repository
 /// left empty, reporting the failures. Whether all could be removed.
-fn remove_left_empty(
+pub fn remove_left_empty(
     ui: &Ui<'_>,
     config: &Config,
     repository: &Repository,
