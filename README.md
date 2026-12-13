@@ -726,7 +726,7 @@ The completion will also generate some shell utils with their autocompletion:
   - The value `-` which will let you go to the previous repository you were
     into if there is one. For that feature to work in zsh you need to enable
     the `precmd_functions`; in bash, the utils add themselves to
-    `PROMPT_COMMAND`.
+    `PROMPT_COMMAND`, in fish to the `fish_prompt` event.
 - `gtr`: Go To repository Root. This function allow you to jump to the root of
   the current repository. If you are in a submodule, and already at the root
   it will jump to the root of the repository containing the submodule.
@@ -749,6 +749,12 @@ Bash
 echo "source <(COMPLETE=bash rt)" >> ~/.bashrc
 ```
 
+Fish
+
+```bash
+echo "COMPLETE=fish rt | source" >> ~/.config/fish/config.fish
+```
+
 > [!NOTE]
 > For the following shells, the utils are not generated yet.
 
@@ -756,12 +762,6 @@ Elvish
 
 ```bash
 echo "eval (E:COMPLETE=elvish rt | slurp)" >> ~/.elvish/rc.elv
-```
-
-Fish
-
-```bash
-echo "COMPLETE=fish rt | source" >> ~/.config/fish/config.fish
 ```
 
 Powershell
@@ -796,3 +796,6 @@ mise run setup-jj-fix
 ```
 
 TOML files are also linted in CI, run the same check with `taplo check`.
+
+The tests of the shell utils run bash and fish: fish is installed by mise, run
+the tests where mise is activated, or with `mise exec -- cargo test`.

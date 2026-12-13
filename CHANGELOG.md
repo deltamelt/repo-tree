@@ -145,6 +145,8 @@ None
 - **forge**: Forgejo forges, such as Codeberg, are asked as GitHub ones too.
 - **utils**: The shell utils (`rcd`, `repo-clone`, `gtr`, `gs`, `todo`, `gh`)
   are generated for bash too.
+- **utils**: The shell utils are generated for fish too, completed as the `rt`
+  commands they run.
 - **archive**: `rt archive` archives a repository on its forge and moves it to
   the archive tree-space, `rt unarchive` does the opposite.
 - **identity**: `rt identity login --host <host>` logs in to GitLab too, with
