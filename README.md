@@ -633,6 +633,17 @@ repository for both Jujutsu and Git. Workspaces outside of the repo tree are
 left where they are. A repository of the `archive` tree-space cannot have
 workspaces: remove them for `rt clean` to archive the repository.
 
+## Agent skill
+
+[`skills/rt/SKILL.md`](skills/rt/SKILL.md) is a skill for AI coding agents
+(Claude Code, ...): it teaches them the `rt` commands, and to create their
+workspaces with `rt workspace add` instead of anywhere they like. For Claude
+Code, link it into your skills:
+
+```sh
+ln -s "$(rt resolve repo-tree)/skills/rt" ~/.claude/skills/rt
+```
+
 ## Completion and utils
 
 We are using [`clap_complete`](https://docs.rs/clap_complete/latest/clap_complete/index.html)
