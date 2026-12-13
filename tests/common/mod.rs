@@ -244,6 +244,33 @@ impl Env {
         cmd
     }
 
+    /// Command running `script` with the shell `shell` (`bash`, `fish`) in
+    /// the environment, from the root of the tree, with `rt` in the `PATH`
+    /// as the utils of the shell expect it.
+    pub fn shell(&self, shell: &str, script: &str) -> assert_cmd::Command {
+        let rt = assert_cmd::cargo::cargo_bin!("rt");
+        let mut paths =
+            vec![rt.parent().expect("rt is in a directory").to_path_buf()];
+        paths.extend(std::env::split_paths(
+            &self
+                .env_vars()
+                .into_iter()
+                .find(|(name, _)| *name == "PATH")
+                .expect("the environment has a PATH")
+                .1,
+        ));
+
+        let mut cmd = Command::new(shell);
+        self.apply_env(&mut cmd);
+        cmd.current_dir(&self.root)
+            .env("PATH", std::env::join_paths(paths).expect("valid PATH"))
+            .arg("-c")
+            .arg(script);
+        let mut cmd = assert_cmd::Command::from_std(cmd);
+        cmd.timeout(TIMEOUT);
+        cmd
+    }
+
     /// Run `program` with `args` in `dir`, panicking with its output if it
     /// fails. Returns its standard output.
     fn run(&self, program: &str, dir: &Path, args: &[&str]) -> String {
