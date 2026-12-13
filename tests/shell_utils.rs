@@ -264,3 +264,58 @@ fn fish_repo_clone_goes_to_the_clone() {
         )
     );
 }
+
+/// Run `script` in zsh after loading the utils, which need the completion
+/// system.
+fn zsh(env: &Env, script: &str) -> assert_cmd::assert::Assert {
+    env.shell(
+        "zsh",
+        &format!(
+            "autoload -Uz compinit && compinit -u\nsource <(COMPLETE=zsh \
+             rt)\n{script}"
+        ),
+    )
+    .assert()
+}
+
+#[test]
+fn zsh_repo_clone_goes_to_the_clone() {
+    let env = Env::new();
+    let url = env.bare_remote("owner/repo");
+
+    let assert = zsh(&env, &format!("repo-clone --vcs git '{url}' && pwd"));
+
+    assert!(
+        stdout(&assert).ends_with(&format!(
+            "{}\n",
+            env.dev_workspace("owner/repo").display()
+        )),
+        "{}\n{}",
+        stdout(&assert),
+        stderr(&assert)
+    );
+}
+
+#[test]
+fn zsh_repo_clone_fails_when_the_clone_fails() {
+    let env = Env::new();
+
+    // In a terminal, for `tee /dev/tty` to succeed. Nothing to clone at
+    // this URL.
+    let tty = env.shell_tty(
+        "zsh",
+        &format!(
+            "autoload -Uz compinit && compinit -u\nsource <(COMPLETE=zsh \
+             rt)\nrepo-clone --vcs git '{}'\necho \"status=$?\"\necho \
+             \"pwd=$PWD\"",
+            Env::remote_url("owner/missing")
+        ),
+    );
+    let (_, screen) = tty.wait();
+
+    assert!(screen.contains("status=1"), "{screen}");
+    assert!(
+        screen.contains(&format!("pwd={}", env.root.display())),
+        "{screen}"
+    );
+}

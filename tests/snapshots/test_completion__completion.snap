@@ -158,21 +158,23 @@ compdef _rcd rcd
 function repo-clone()
 {
     # Upon success, rt prints the location where the repository has been
-    # cloned to.
-    if output=$(rt clone "$@" | tee /dev/tty)
+    # cloned to. The status is the one of rt, not of tee.
+    local output
+    if ! output=$(rt clone "$@" | tee /dev/tty; exit ${pipestatus[1]})
     then
-        local last_line=$(echo "$output" | tail -n 1)
-        if [ ! -d "${last_line}" ]
-        then
-            echo "`rt clone` did not return new repository location as last line" > /dev/stderr
-        fi
-        if ! cd "$last_line"
-        then
-            echo "Unable to go to \"${repo_root}\"" > /dev/stderr
-            return 1
-        fi
-    else
-        return $?
+        return 1
+    fi
+
+    local last_line=$(echo "$output" | tail -n 1)
+    if [ ! -d "${last_line}" ]
+    then
+        echo "\`rt clone\` did not return new repository location as last line" > /dev/stderr
+        return 1
+    fi
+    if ! cd "$last_line"
+    then
+        echo "Unable to go to \"${last_line}\"" > /dev/stderr
+        return 1
     fi
 }
 

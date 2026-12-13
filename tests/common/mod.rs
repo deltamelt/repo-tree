@@ -244,10 +244,9 @@ impl Env {
         cmd
     }
 
-    /// Command running `script` with the shell `shell` (`bash`, `fish`) in
-    /// the environment, from the root of the tree, with `rt` in the `PATH`
-    /// as the utils of the shell expect it.
-    pub fn shell(&self, shell: &str, script: &str) -> assert_cmd::Command {
+    /// `PATH` of the shells, with `rt` first as the utils of the shells
+    /// expect it.
+    fn shell_path(&self) -> OsString {
         let rt = assert_cmd::cargo::cargo_bin!("rt");
         let mut paths =
             vec![rt.parent().expect("rt is in a directory").to_path_buf()];
@@ -260,15 +259,36 @@ impl Env {
                 .1,
         ));
 
+        std::env::join_paths(paths).expect("valid PATH")
+    }
+
+    /// Command running `script` with the shell `shell` (`bash`, `fish`) in
+    /// the environment, from the root of the tree, with `rt` in the `PATH`.
+    pub fn shell(&self, shell: &str, script: &str) -> assert_cmd::Command {
         let mut cmd = Command::new(shell);
         self.apply_env(&mut cmd);
         cmd.current_dir(&self.root)
-            .env("PATH", std::env::join_paths(paths).expect("valid PATH"))
+            .env("PATH", self.shell_path())
             .arg("-c")
             .arg(script);
         let mut cmd = assert_cmd::Command::from_std(cmd);
         cmd.timeout(TIMEOUT);
         cmd
+    }
+
+    /// Run `script` with the shell `shell` as [`Env::shell`], in a terminal
+    /// driven by the test.
+    pub fn shell_tty(&self, shell: &str, script: &str) -> Tty {
+        let mut cmd = portable_pty::CommandBuilder::new(shell);
+        cmd.env_clear();
+        for (name, value) in self.env_vars() {
+            cmd.env(name, value);
+        }
+        cmd.env("PATH", self.shell_path());
+        cmd.cwd(&self.root);
+        cmd.args(["-c", script]);
+
+        Tty::spawn(cmd)
     }
 
     /// Run `program` with `args` in `dir`, panicking with its output if it
