@@ -376,6 +376,12 @@ impl SearchView {
                         Style::new().fg(Color::Yellow),
                     ));
                 }
+                if found.repository.fork {
+                    spans.push(Span::styled(
+                        " [fork]",
+                        Style::new().fg(Color::Magenta),
+                    ));
+                }
                 if let Some(description) = &found.repository.description {
                     spans.push(Span::styled(
                         format!("  {}", description.replace('\n', " ")),
@@ -431,6 +437,12 @@ impl SearchView {
         if repository.archived {
             lines
                 .push(Line::styled("Archived", Style::new().fg(Color::Yellow)));
+        }
+        if repository.fork {
+            lines.push(Line::styled(
+                "Fork, its parent added as a remote when cloned",
+                Style::new().fg(Color::Magenta),
+            ));
         }
         lines.push(Line::default());
         lines.push(Line::from(
@@ -692,6 +704,8 @@ mod tests {
                 clone_url: None,
                 ssh_url: None,
                 description: Some(format!("About {name}")),
+                fork: false,
+                parent: None,
             },
             cloned: false,
         }

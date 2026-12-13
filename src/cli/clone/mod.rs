@@ -18,6 +18,8 @@ use crate::repository::Workspace;
 use crate::tree_space::ForceTreeSpace;
 use crate::ui::Ui;
 use crate::ui_hint;
+use crate::ui_warning;
+use crate::version_control_system::VcsRepository;
 use crate::version_control_system::VersionControlSystem;
 use crate::version_control_system::jujutsu;
 
@@ -38,6 +40,46 @@ pub struct CloneArgs {
     /// If a doubt subsist as if the repository to clone is an archive or not.
     #[arg(long, short)]
     force_tree: Option<ForceTreeSpace>,
+}
+
+/// When the forge tells the repository is a fork, add the repository it is
+/// a fork of as a remote named after its owner, with a URL of the same form
+/// as the one of the fork.
+async fn add_parent_remote(
+    ui: &Ui<'_>,
+    config: &Config,
+    forges: &mut Forges,
+    repo_id: &RepoId,
+    repository: &dyn VcsRepository,
+) -> Result<(), Box<dyn Error>> {
+    // Without forge to ask, nothing tells it is a fork.
+    if !forges.has_api(config, repo_id).unwrap_or(false) {
+        return Ok(());
+    }
+    let Some(parent) = forges
+        .repository(ui, config, repo_id)
+        .await?
+        .parent
+        .as_ref()
+        .map(|parent| parent.full_name.clone())
+    else {
+        return Ok(());
+    };
+    let (owner, _) = parent
+        .split_once('/')
+        .ok_or_else(|| format!("{parent} is not of the form owner/name"))?;
+    let url = repo_id
+        .renamed(&parent)?
+        .remote
+        .expect("renaming keeps the remote")
+        .url;
+
+    ui_hint!(
+        ui,
+        "{} is a fork of {parent}, added as the remote {owner}",
+        repo_id.name
+    );
+    repository.add_remote(owner, &url)
 }
 
 /// Do the cloning of the repository.
@@ -90,8 +132,22 @@ async fn do_clone(
             .expect("Remote URL provided by the CLI")
             .url;
 
-        vcs.get_repo(&Workspace::new(None, location.clone(), None))
+        let workspace = Workspace::new(None, location.clone(), None);
+        let repository = vcs.get_repo(&workspace);
+        repository
             .clone(remote_url, config.identities.resolve(repo_id).as_ref())?;
+
+        if let Err(err) =
+            add_parent_remote(ui, config, forges, repo_id, repository.as_ref())
+                .await
+        {
+            ui_warning!(
+                ui,
+                "Unable to add the repository {} is a fork of as a remote: \
+                 {err}",
+                repo_id.name
+            );
+        }
     }
 
     // Refresh the cache.

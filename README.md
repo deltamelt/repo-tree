@@ -454,6 +454,14 @@ with the API token of the identity of the host (see
 [Configuring identities](#configuring-identities)). The repository is cloned
 over HTTPS when the identity has a Git token for the host, over SSH otherwise.
 
+### Cloning a fork
+
+When the forge tells the repository cloned is a fork, `rt clone` adds the
+repository it is a fork of as a remote named after its owner, and fetches it:
+`origin` is the fork, `upstream` the original repository when it belongs to
+`upstream`. Its URL has the form of the one of the fork, SSH or HTTPS. Only
+GitHub forges tell the forks for now.
+
 ### Configuring `rt todo` command
 
 Configuring repositories to be ignored by the `rt todo` command.
