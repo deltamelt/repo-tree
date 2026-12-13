@@ -677,3 +677,12 @@ Information are showed to the user using desktop notification (`notify-send`).
 Install the script where you want (for instance
 `~/.local/tools/rt_fetch_notify.sh`) make it executable, then use `crontab -e`
 to have the script executed once in a while.
+
+## Development
+
+Tools are managed with [mise](https://mise.jdx.dev). To have `jj fix` apply
+the same formatters as CI, configure the repository once with:
+
+```bash
+mise run setup-jj-fix
+```
