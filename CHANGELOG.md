@@ -159,6 +159,9 @@ None
 
 ### Fixed bugs
 
+- **utils**: In zsh, `repo-clone` fails when `rt clone` fails, instead of
+  succeeding without moving, and no longer runs `rt clone` again to print its
+  error.
 - **identity**: The empty lines of a multi-line value of the Jujutsu
   configuration of a repository are no longer lost when reading it.
 - Fix computation of the expected path of a local repository, to properly use
