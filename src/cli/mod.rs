@@ -12,6 +12,7 @@ use clap::ValueEnum;
 use clap::builder::Styles;
 use clap::builder::styling::AnsiColor;
 
+mod archive;
 mod clean;
 mod clone;
 mod complete_env;
@@ -88,6 +89,12 @@ enum Action {
     List(list::ListArgs),
     Tree(tree::TreeArgs),
     Clean(clean::CleanArgs),
+    /// Archive the repository on its forge and move it to the archive
+    /// tree-space.
+    Archive(archive::ArchiveArgs),
+    /// Unarchive the repository on its forge and move it back to the dev
+    /// tree-space.
+    Unarchive(archive::ArchiveArgs),
     Fetch(fetch::FetchArgs),
     Todo(todo::TodoArgs),
     Repo(repo::RepoArgs),
@@ -199,6 +206,10 @@ pub async fn run() -> i32 {
         Action::List(args) => list::run(&ui, &config, &args),
         Action::Tree(args) => tree::run(&ui, &config, &args),
         Action::Clean(args) => clean::run(&mut ui, &config, &args),
+        Action::Archive(args) => archive::run(&ui, &config, &args, true).await,
+        Action::Unarchive(args) => {
+            archive::run(&ui, &config, &args, false).await
+        }
         Action::Fetch(args) => fetch::run(&ui, &config, &args),
         Action::Todo(args) => todo::run(&mut ui, &config, args).await,
         Action::Repo(args) => repo::run(&mut ui, &config, args).await,

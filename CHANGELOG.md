@@ -143,6 +143,8 @@ None
   identity: archive state, renames, `rt clone` search and fork parent. A
   search `group/term` searches `term` within the group.
 - **forge**: Forgejo forges, such as Codeberg, are asked as GitHub ones too.
+- **archive**: `rt archive` archives a repository on its forge and moves it to
+  the archive tree-space, `rt unarchive` does the opposite.
 - **identity**: `rt identity login --host <host>` logs in to GitLab too, with
   the rt OAuth application on gitlab.com, and with the one set in
   `host.'<host>'.oauth_client_id` on a self-managed instance.
