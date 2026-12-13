@@ -448,8 +448,10 @@ rt clone --host github.com tree
 Select the repository to clone among the results with the arrows, and press
 Enter to clone it. Typing edits the query again, Esc leaves without cloning.
 
-The search starts on the forge given with `--host`, Tab switches to the next
-host whose forge `rt` can search: GitHub and GitLab forges, with the API token
+The search starts on the forge given with `--host`, otherwise on the host most
+of your repositories come from. Tab switches to the next
+host whose forge `rt` can search: GitHub, GitLab and Forgejo forges (such as
+Codeberg), with the API token
 of the identity of the host (see
 [Configuring identities](#configuring-identities)). On GitLab, a query
 `group/term` searches `term` within the group and its subgroups. The repository is cloned
@@ -462,7 +464,7 @@ repository it is a fork of as a remote named after its owner, and fetches it:
 `origin` is the fork, `upstream` the original repository when it belongs to
 `upstream`. On GitLab, the remote is named after the direct group of the
 original project. Its URL has the form of the one of the fork, SSH or HTTPS.
-Only GitHub and GitLab forges tell the forks for now.
+GitHub, GitLab and Forgejo forges tell the forks.
 
 ### Configuring `rt todo` command
 
