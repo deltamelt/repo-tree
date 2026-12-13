@@ -72,6 +72,8 @@ None
 - Add new command `rt workspace add <NAME>` and `rt workspace rm [NAME]` to add
   and remove the workspaces of a repository of the `dev` tree-space, next to
   its main one.
+- **skill**: Add `skills/rt/SKILL.md`, a skill teaching AI coding agents the
+  `rt` commands and to create their workspaces with `rt workspace add`.
 - **cli**: The help is colored, as the help of cargo: headers, commands and
   options stand out.
 - **resolve**: A repository with several workspaces resolves to its main
