@@ -19,7 +19,7 @@ use crate::secrets::Secrets;
 use crate::ui::Ui;
 
 /// The different supported forges.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Hash, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Forge {
     /// GitHub forge,
     GitHub,

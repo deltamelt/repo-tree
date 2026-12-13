@@ -29,6 +29,10 @@ use crate::cli::credential::GITHUB_HOST;
 use crate::error::ConfigError;
 use crate::forge::Forge;
 use crate::oauth::GITHUB_OAUTH_CLIENT_ID;
+use crate::oauth::GITLAB_OAUTH_CLIENT_ID;
+
+/// Host of GitLab itself, whose OAuth application rt provides.
+const GITLAB_HOST: &str = "gitlab.com";
 
 /// Configuration of the rt executable.
 #[derive(Serialize, Deserialize, Default)]
@@ -169,11 +173,15 @@ impl Config {
     }
 
     /// Get the client ID of the OAuth app to log in to the host with: the
-    /// configured one, or the rt app for GitHub.
+    /// configured one, or the rt app of github.com or gitlab.com.
     pub fn oauth_client_id(&self, host: &str) -> Option<&str> {
         self.get_remote_host(host)
             .and_then(|h| h.info.oauth_client_id.as_deref())
-            .or((host == GITHUB_HOST).then_some(GITHUB_OAUTH_CLIENT_ID))
+            .or(match host {
+                GITHUB_HOST => Some(GITHUB_OAUTH_CLIENT_ID),
+                GITLAB_HOST => Some(GITLAB_OAUTH_CLIENT_ID),
+                _ => None,
+            })
     }
 
     /// Get the warnings about the configuration: settings which are valid

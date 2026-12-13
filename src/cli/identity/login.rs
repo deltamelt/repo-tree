@@ -13,9 +13,9 @@ use crate::ui::Ui;
 use crate::ui_hint;
 use crate::ui_info;
 
-/// Log in to GitHub in the browser, to obtain a token the identities can use
-/// under the given name, as a token of the secrets file. The token expires
-/// and is renewed when used.
+/// Log in to GitHub or GitLab in the browser, to obtain a token the
+/// identities can use under the given name, as a token of the secrets file.
+/// The token expires and is renewed when used.
 #[derive(Args)]
 pub struct LoginArgs {
     /// Name to store the token under.
@@ -34,13 +34,14 @@ async fn login(
 ) -> Result<(), Box<dyn Error>> {
     let host = &args.host;
 
-    if config.forge(host) != Some(&Forge::GitHub) {
+    let Some(forge @ (Forge::GitHub | Forge::GitLab)) = config.forge(host)
+    else {
         return Err(format!(
-            "Only GitHub supports rt identity login, {host} is not a GitHub \
-             host"
+            "Only GitHub and GitLab support rt identity login, {host} is \
+             neither a GitHub nor a GitLab host"
         )
         .into());
-    }
+    };
     let client_id = config.oauth_client_id(host).ok_or_else(|| {
         format!(
             "No OAuth app to log in to {host}, set its client ID in \
@@ -56,7 +57,7 @@ async fn login(
         .into());
     }
 
-    let token = device_login(host, client_id, |uri, code| {
+    let token = device_login(forge, host, client_id, |uri, code| {
         ui_info!(ui, "Open {uri} and enter the code {code}");
     })
     .await?;
