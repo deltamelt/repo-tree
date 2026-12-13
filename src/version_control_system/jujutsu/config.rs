@@ -132,6 +132,35 @@ mod tests {
     }
 
     #[test]
+    fn multi_line_values_keep_their_empty_lines() {
+        let dir = tempfile::tempdir().expect("cannot create directory");
+        JujutsuCommand::global()
+            .expect("jj is installed")
+            .arg("git")
+            .arg("init")
+            .arg("--quiet")
+            .arg(dir.path())
+            .status()
+            .expect("cannot create the repository");
+        JujutsuCommand::repo(dir.path())
+            .expect("jj is installed")
+            .arg("config")
+            .arg("set")
+            .arg("--repo")
+            .arg("test.text")
+            .arg("a\n\nb")
+            .status()
+            .expect("cannot set the configuration");
+
+        let table = repo_config(dir.path()).expect("valid configuration");
+
+        assert_eq!(
+            get(&table, "test.text"),
+            Some(ConfigValue::String("a\n\nb".to_string()))
+        );
+    }
+
+    #[test]
     fn values_are_toml() {
         assert_eq!(
             toml_value(&ConfigValue::String("true".to_string())),

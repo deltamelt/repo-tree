@@ -94,8 +94,13 @@ impl JujutsuCommand {
 
     /// Get the output of the command.
     pub fn output(&mut self) -> Result<String, Box<dyn Error>> {
-        // XXX rework this when String::trim_suffix() is stable.
-        Ok(self.output_lines()?.join("\n"))
+        let output = self.exec()?;
+
+        // Only the final new line is not part of the output: the empty lines
+        // are, such as in a multi-line value of the configuration.
+        Ok(String::from_utf8(output.stdout)?
+            .trim_suffix('\n')
+            .to_string())
     }
 
     /// Execute the command and check that it succeeds.
