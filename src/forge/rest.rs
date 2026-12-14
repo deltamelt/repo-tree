@@ -1,10 +1,12 @@
 //! Client of the REST APIs of the forges: the requests, their
 //! authentication, and the explanation of their failures.
 use std::error::Error;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use reqwest::Method;
 use reqwest::StatusCode;
+use reqwest::Url;
 use reqwest::header::HeaderMap;
 use serde::Deserialize;
 
@@ -35,6 +37,51 @@ pub struct RestApi {
     /// Token to authenticate with. Without it, only public repositories are
     /// visible, with a lower rate limit.
     token: Option<String>,
+}
+
+/// Most pages followed when listing, so that a misbehaving server cannot
+/// keep rt busy for ever.
+const MAX_PAGES: usize = 1000;
+
+/// Time after which a request is given up, so that a stalled connection
+/// does not block rt.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Time after which giving up connecting to the forge.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Parse the body of the answer of `url`.
+fn parse_answer<T>(url: &str, body: &str) -> Result<T, Box<dyn Error>>
+where
+    T: for<'de> Deserialize<'de>,
+{
+    serde_json::from_str(body).map_err(|err| {
+        format!("Unexpected answer of {url}: {err}: {body}").into()
+    })
+}
+
+/// Get the URL of the next page from the `Link` header of an answer.
+fn next_page(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(reqwest::header::LINK)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .find_map(|link| {
+            let (url, params) = link.split_once(';')?;
+            params
+                .split(';')
+                .any(|param| {
+                    let param = param.trim().replace(' ', "");
+                    param == "rel=\"next\"" || param == "rel=next"
+                })
+                .then(|| {
+                    url.trim()
+                        .trim_start_matches('<')
+                        .trim_end_matches('>')
+                        .to_string()
+                })
+        })
 }
 
 /// Error message a forge gives with a failed request.
@@ -106,6 +153,8 @@ impl RestApi {
             flavor,
             client: reqwest::Client::builder()
                 .user_agent(concat!("repo-tree/", env!("CARGO_PKG_VERSION")))
+                .timeout(REQUEST_TIMEOUT)
+                .connect_timeout(CONNECT_TIMEOUT)
                 .build()?,
             base_url: std::env::var(flavor.url_variable).unwrap_or(base_url),
             token,
@@ -125,7 +174,20 @@ impl RestApi {
         T: for<'de> Deserialize<'de>,
     {
         let url = format!("{}/{path}", self.base_url);
-        let mut request = self.client.request(method, &url).query(query);
+
+        parse_answer(&url, &self.send_url(method, &url, query, body).await?.1)
+    }
+
+    /// Send a `method` request to `url`, and get the headers and the body of
+    /// the successful answer.
+    async fn send_url(
+        &self,
+        method: Method,
+        url: &str,
+        query: &[(&str, &str)],
+        body: Option<&serde_json::Value>,
+    ) -> Result<(HeaderMap, String), Box<dyn Error>> {
+        let mut request = self.client.request(method, url).query(query);
         for (name, value) in self.flavor.headers {
             request = request.header(*name, *value);
         }
@@ -162,9 +224,60 @@ impl RestApi {
             .into());
         }
 
-        serde_json::from_str(&body).map_err(|err| {
-            format!("Unexpected answer of {url}: {err}: {body}").into()
-        })
+        Ok((headers, body))
+    }
+
+    /// Send a GET request to the API endpoint `path` with the `query`
+    /// parameters, and parse the list of the answer, then the lists of the
+    /// pages the `Link` header of the answers announces.
+    pub async fn get_paginated<T>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<Vec<T>, Box<dyn Error>>
+    where
+        T: for<'de> Deserialize<'de>,
+    {
+        let mut url = format!("{}/{path}", self.base_url);
+        let mut query = query;
+        let mut items = Vec::new();
+
+        for _ in 0..MAX_PAGES {
+            let (headers, body) =
+                self.send_url(Method::GET, &url, query, None).await?;
+            items.extend(parse_answer::<Vec<T>>(&url, &body)?);
+
+            let Some(next) = next_page(&headers) else {
+                return Ok(items);
+            };
+            if !self.is_own_url(&next) {
+                return Err(format!(
+                    "Refusing to follow the next page {next}, it is not \
+                     served by {}",
+                    self.base_url
+                )
+                .into());
+            }
+            // The next URL carries the query.
+            url = next;
+            query = &[];
+        }
+
+        Err(format!("More than {MAX_PAGES} pages of {path}").into())
+    }
+
+    /// Find out if `url` is served by the same host as the API, so that the
+    /// token is not sent anywhere else.
+    fn is_own_url(&self, url: &str) -> bool {
+        match (Url::parse(url), Url::parse(&self.base_url)) {
+            (Ok(url), Ok(base)) => {
+                url.scheme() == base.scheme()
+                    && url.host_str() == base.host_str()
+                    && url.port_or_known_default()
+                        == base.port_or_known_default()
+            }
+            _ => false,
+        }
     }
 
     /// Send a GET request to the API endpoint `path` with the `query`
@@ -215,6 +328,41 @@ mod tests {
 
         assert!(message.contains("until 2026-01-01T00:00:00Z"), "{message}");
         assert!(message.contains("API token"), "{message}");
+    }
+
+    #[test]
+    fn next_page_is_found() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "link",
+            HeaderValue::from_static(
+                "<https://h/orgs/o/repos?page=1>; rel=\"prev\", \
+                 <https://h/orgs/o/repos?page=3>; rel=\"next\", \
+                 <https://h/orgs/o/repos?page=9>; rel=\"last\"",
+            ),
+        );
+        assert_eq!(
+            next_page(&headers).as_deref(),
+            Some("https://h/orgs/o/repos?page=3")
+        );
+
+        headers.insert(
+            "link",
+            HeaderValue::from_static("<https://h/x?page=1>; rel=\"prev\""),
+        );
+        assert_eq!(next_page(&headers), None);
+        assert_eq!(next_page(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn only_own_urls_are_followed() {
+        let api = RestApi::new(&FLAVOR, "https://api.test/v3".into(), None)
+            .expect("client");
+
+        assert!(api.is_own_url("https://api.test/v3/orgs?page=2"));
+        assert!(!api.is_own_url("https://evil.test/v3/orgs?page=2"));
+        assert!(!api.is_own_url("http://api.test/v3/orgs?page=2"));
+        assert!(!api.is_own_url("garbage"));
     }
 
     #[test]
