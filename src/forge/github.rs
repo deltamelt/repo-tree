@@ -104,6 +104,28 @@ impl ForgeApi for GitHubApi {
             .items)
     }
 
+    async fn list_owner(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
+        let query = [("per_page", "100")];
+
+        // The repositories of an organization include the private ones the
+        // token can see, unlike the ones of a user.
+        match self
+            .0
+            .get_paginated(&format!("orgs/{owner}/repos"), &query)
+            .await
+        {
+            Ok(repositories) => Ok(repositories),
+            Err(_) => {
+                self.0
+                    .get_paginated(&format!("users/{owner}/repos"), &query)
+                    .await
+            }
+        }
+    }
+
     async fn set_archived(
         &self,
         name: &str,

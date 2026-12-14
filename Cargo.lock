@@ -1781,6 +1781,7 @@ dependencies = [
  "colored",
  "crossterm",
  "enum_docs_derive",
+ "futures-util",
  "fuzzy-matcher",
  "git2",
  "globset",
