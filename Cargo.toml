@@ -41,6 +41,9 @@ ratatui = { version = "0.30.2", default-features = false, features = [
     "crossterm_0_29",
     "layout-cache",
 ] }
+futures-util = { version = "0.3.34", default-features = false, features = [
+    "alloc",
+] }
 
 [dev-dependencies]
 assert_cmd = "2.2.2"

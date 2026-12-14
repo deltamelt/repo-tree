@@ -559,6 +559,19 @@ fn read_request(stream: &std::net::TcpStream) -> Request {
     }
 }
 
+/// Answer of the [`FakeServer`] to the requests of a path.
+#[derive(Clone, Copy)]
+pub struct Route {
+    /// Path of the request, with its query.
+    pub path: &'static str,
+    /// Status of the answer.
+    pub status: u16,
+    /// Body of the answer.
+    pub body: &'static str,
+    /// Path of the next page, announced in the `Link` header.
+    pub next: Option<&'static str>,
+}
+
 /// Fake HTTP server, answering the requests in order with JSON bodies, for
 /// the OAuth endpoints (`RT_OAUTH_URL`) and the forge API
 /// (`RT_GITHUB_API_URL`).
@@ -604,6 +617,50 @@ impl FakeServer {
                          application/json\r\nContent-Length: \
                          {}\r\nConnection: close\r\n\r\n{answer}",
                         answer.len()
+                    )
+                    .expect("cannot answer");
+
+                    request
+                })
+                .collect()
+        });
+
+        Self { url, thread }
+    }
+
+    /// Start a server answering `count` requests by their path, with its
+    /// query, whatever their order: the 404 status for the paths without a
+    /// route.
+    pub fn start_routed(routes: &[Route], count: usize) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("cannot listen");
+        let url = format!(
+            "http://{}",
+            listener.local_addr().expect("cannot get the address")
+        );
+        let routes: Vec<Route> = routes.to_vec();
+        let base = url.clone();
+
+        let thread = std::thread::spawn(move || {
+            (0..count)
+                .map(|_| {
+                    let stream = accept(&listener);
+                    let request = read_request(&stream);
+                    let route =
+                        routes.iter().find(|route| route.path == request.path);
+                    let (status, body, link) = route.map_or(
+                        (404, r#"{"message": "Not Found"}"#, None),
+                        |route| (route.status, route.body, route.next),
+                    );
+                    let link = link.map_or(String::new(), |next| {
+                        format!("Link: <{base}{next}>; rel=\"next\"\r\n")
+                    });
+
+                    write!(
+                        &stream,
+                        "HTTP/1.1 {status} Fake\r\nContent-Type: \
+                         application/json\r\n{link}Content-Length: \
+                         {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
                     )
                     .expect("cannot answer");
 

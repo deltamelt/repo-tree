@@ -169,6 +169,34 @@ impl ForgeApi for GitLabApi {
         Ok(projects.into_iter().map(Into::into).collect())
     }
 
+    async fn list_owner(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
+        let query = [("per_page", "100"), ("include_subgroups", "true")];
+
+        let projects: Vec<Project> = match self
+            .0
+            .get_paginated(
+                &format!("groups/{}/projects", owner.replace('/', "%2F")),
+                &query,
+            )
+            .await
+        {
+            Ok(projects) => projects,
+            Err(_) => {
+                self.0
+                    .get_paginated(
+                        &format!("users/{owner}/projects"),
+                        &[("per_page", "100")],
+                    )
+                    .await?
+            }
+        };
+
+        Ok(projects.into_iter().map(Into::into).collect())
+    }
+
     async fn set_archived(
         &self,
         name: &str,

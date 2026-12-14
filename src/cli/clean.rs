@@ -165,6 +165,13 @@ pub fn run(ui: &mut Ui<'_>, config: &Config, args: &CleanArgs) -> i32 {
     let repo_tree =
         RepoTree::load_silent_with_empty_dirs(ui, config, true, mode).0;
     let mut forges = Forges::default();
+    // Ask the forges for all the repositories at once rather than one by one.
+    let to_ask: Vec<&RepoId> = repo_tree
+        .repo_iter()
+        .filter(|repository| !repository.is_submodule)
+        .map(|repository| &repository.id)
+        .collect();
+    forges.prefetch(ui, config, &to_ask).block_on();
     // The workspaces of a repository are moved together, so that the links
     // between them are updated at once.
     let repos_to_move: Vec<(&Repository, Option<RepoId>, Moves)> = repo_tree

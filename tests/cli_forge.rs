@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use common::Env;
 use common::FakeServer;
 use common::HOST;
+use common::Route;
 use common::stderr;
 use common::stdout;
 
@@ -951,4 +952,153 @@ fn local_archive_does_not_ask_the_forge() {
         .success();
 
     assert!(env.root.join("archive/example/owner/repo/.git").is_dir());
+}
+
+/// Create the Git repositories `names`, all owned by `owner`, in the tree.
+fn owner_repositories(env: &Env, owner: &str, names: &[&str]) {
+    for name in names {
+        env.git_repo(
+            &env.dev_workspace(&format!("{owner}/{name}")),
+            Some(&Env::remote_url(&format!("{owner}/{name}"))),
+        );
+    }
+}
+
+const FIRST_PAGE: &str = r#"[
+    {"full_name": "owner/one", "archived": true},
+    {"full_name": "Owner/Two", "archived": false}]"#;
+
+const SECOND_PAGE: &str =
+    r#"[{"full_name": "owner/three", "archived": false}]"#;
+
+#[test]
+fn clean_lists_the_repositories_of_an_owner_at_once() {
+    let env = Env::new();
+    configure_token(&env);
+    owner_repositories(&env, "owner", &["one", "two", "three"]);
+    let server = FakeServer::start_routed(
+        &[
+            Route {
+                path: "/orgs/owner/repos?per_page=100",
+                status: 200,
+                body: FIRST_PAGE,
+                next: Some("/orgs/owner/repos?per_page=100&page=2"),
+            },
+            Route {
+                path: "/orgs/owner/repos?per_page=100&page=2",
+                status: 200,
+                body: SECOND_PAGE,
+                next: None,
+            },
+        ],
+        2,
+    );
+
+    let assert = clean(&env, &server);
+
+    let out = stdout(&assert);
+    assert!(
+        out.contains(&format!(
+            "- owner/one: {} => {}",
+            env.dev_workspace("owner/one").display(),
+            env.root.join("archive/example/owner/one").display()
+        )),
+        "{out}\n{}",
+        stderr(&assert)
+    );
+    // `Owner/Two` of the forge is `owner/two` locally, which is no rename
+    // rt follows: the forge ignores the case.
+    assert!(!out.contains("owner/three"), "{out}");
+    let requests = server.received();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.path.starts_with("/orgs/owner/repos"))
+    );
+}
+
+#[test]
+fn clean_asks_for_the_repositories_the_listing_misses() {
+    let env = Env::new();
+    configure_token(&env);
+    owner_repositories(&env, "owner", &["one", "moved"]);
+    let server = FakeServer::start_routed(
+        &[
+            Route {
+                path: "/orgs/owner/repos?per_page=100",
+                status: 200,
+                body: r#"[{"full_name": "owner/one", "archived": false}]"#,
+                next: None,
+            },
+            Route {
+                path: "/repos/owner/moved",
+                status: 200,
+                body: r#"{"full_name": "new-owner/moved", "archived": false}"#,
+                next: None,
+            },
+        ],
+        2,
+    );
+
+    let assert = clean(&env, &server);
+
+    let out = stdout(&assert);
+    assert!(
+        out.contains("- owner/moved: renamed new-owner/moved on its forge"),
+        "{out}\n{}",
+        stderr(&assert)
+    );
+    assert!(!out.contains("owner/one"), "{out}");
+    assert_eq!(server.received().len(), 2);
+}
+
+#[test]
+fn clean_falls_back_to_the_user_then_to_each_repository() {
+    let env = Env::new();
+    configure_token(&env);
+    owner_repositories(&env, "owner", &["one", "two"]);
+    let server = FakeServer::start_routed(
+        &[
+            Route {
+                path: "/users/owner/repos?per_page=100",
+                status: 200,
+                body: r#"[{"full_name": "owner/one", "archived": false}]"#,
+                next: None,
+            },
+            Route {
+                path: "/repos/owner/two",
+                status: 200,
+                body: r#"{"full_name": "owner/two", "archived": true}"#,
+                next: None,
+            },
+        ],
+        3,
+    );
+
+    let assert = clean(&env, &server);
+
+    let out = stdout(&assert);
+    assert!(out.contains("- owner/two:"), "{out}");
+    assert!(!out.contains("- owner/one:"), "{out}");
+    let paths: Vec<_> = server
+        .received()
+        .into_iter()
+        .map(|request| request.path)
+        .collect();
+    assert!(paths.contains(&"/orgs/owner/repos?per_page=100".to_string()));
+}
+
+#[test]
+fn clean_reports_a_failing_repository_once() {
+    let env = Env::new();
+    configure_token(&env);
+    owner_repositories(&env, "owner", &["one"]);
+    let server = FakeServer::start_routed(&[], 1);
+
+    let assert = clean(&env, &server);
+
+    let err = stderr(&assert);
+    assert_eq!(err.matches("Unable to get").count(), 1, "{err}");
+    assert_eq!(server.received().len(), 1);
 }

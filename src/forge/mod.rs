@@ -6,8 +6,12 @@ mod rest;
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::io::IsTerminal;
+use std::rc::Rc;
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
+use futures_util::stream;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -73,6 +77,18 @@ pub trait ForgeApi {
         &self,
         query: &str,
     ) -> Result<Vec<ForgeRepository>, Box<dyn Error>>;
+
+    /// List all the repositories of `owner`, the user or organization (the
+    /// group for GitLab) owning them. The forks are not described
+    /// completely: their parent is unknown.
+    async fn list_owner(
+        &self,
+        _owner: &str,
+    ) -> Result<Vec<ForgeRepository>, Box<dyn Error>> {
+        Err(Box::new(UnimplementedForgeApi(
+            "listing the repositories of an owner".to_string(),
+        )))
+    }
 
     /// Archive the repository named `name`, or unarchive it, and get it as
     /// it is then.
@@ -141,12 +157,33 @@ pub struct Forges {
     /// Secrets, loaded when a token is first needed.
     secrets: Option<Secrets>,
     /// API clients, by host and identifier of the token they use.
-    apis: HashMap<(String, Option<String>), Box<dyn ForgeApi>>,
+    apis: HashMap<ApiKey, Rc<dyn ForgeApi>>,
     /// Repositories obtained from the forges, by host and name.
     repositories: HashMap<(String, String), ForgeRepository>,
+    /// Failures to get a repository, by host and name, so that it is not
+    /// asked for again.
+    failures: HashMap<(String, String), String>,
     /// API used for every host, whatever the configuration. Only set by the
     /// tests.
-    api_override: Option<Box<dyn ForgeApi>>,
+    api_override: Option<Rc<dyn ForgeApi>>,
+}
+
+/// Host and identifier of the API token of an API client.
+type ApiKey = (String, Option<String>);
+
+/// Number of requests sent at once to the forges.
+const CONCURRENT_REQUESTS: usize = 8;
+
+/// Number of repositories of an owner from which listing all of them is
+/// worth more than asking for each.
+const MIN_REPOSITORIES_TO_LIST: usize = 2;
+
+/// Repositories of the same owner, to be asked to the same API client.
+struct OwnerGroup {
+    /// API client of the owner.
+    api: Rc<dyn ForgeApi>,
+    /// Names of the repositories, in the form the forge is asked for.
+    names: Vec<String>,
 }
 
 impl Forges {
@@ -154,7 +191,7 @@ impl Forges {
     #[cfg(test)]
     pub fn with_api(api: Box<dyn ForgeApi>) -> Self {
         Self {
-            api_override: Some(api),
+            api_override: Some(Rc::from(api)),
             ..Self::default()
         }
     }
@@ -197,8 +234,28 @@ impl Forges {
         config: &Config,
         repo_id: &RepoId,
     ) -> Result<&dyn ForgeApi, Box<dyn Error>> {
+        let (key, _) = self.api_handle(ui, config, repo_id).await?;
+
+        Ok(match &self.api_override {
+            Some(api) => api.as_ref(),
+            None => self
+                .apis
+                .get(&key)
+                .expect("the API client was just inserted")
+                .as_ref(),
+        })
+    }
+
+    /// Get the key of the API of the forge of the repository, and a handle
+    /// on it that does not borrow `self`.
+    async fn api_handle(
+        &mut self,
+        ui: &Ui<'_>,
+        config: &Config,
+        repo_id: &RepoId,
+    ) -> Result<(ApiKey, Rc<dyn ForgeApi>), Box<dyn Error>> {
         if let Some(api) = &self.api_override {
-            return Ok(api.as_ref());
+            return Ok(((String::new(), None), Rc::clone(api)));
         }
 
         let host = &repo_id
@@ -232,15 +289,200 @@ impl Forges {
                 }
                 None => None,
             };
-            let api = forge.api(host, token)?;
+            let api: Rc<dyn ForgeApi> = Rc::from(forge.api(host, token)?);
             self.apis.insert(key.clone(), api);
         }
 
-        Ok(self
-            .apis
-            .get(&key)
-            .expect("the API client was just inserted")
-            .as_ref())
+        let api = Rc::clone(
+            self.apis
+                .get(&key)
+                .expect("the API client was just inserted"),
+        );
+
+        Ok((key, api))
+    }
+
+    /// Get the repositories of `repo_ids` from their forges with as few
+    /// requests as possible, so that [`Self::repository`] does not ask for
+    /// them one by one: the repositories sharing an owner are listed at
+    /// once, and the others asked for concurrently. The repositories whose
+    /// forge cannot be asked are ignored, and the failures are kept for
+    /// [`Self::repository`] to report. The forks are described without their
+    /// parent.
+    pub async fn prefetch(
+        &mut self,
+        ui: &Ui<'_>,
+        config: &Config,
+        repo_ids: &[&RepoId],
+    ) {
+        let mut groups: HashMap<(ApiKey, String), OwnerGroup> = HashMap::new();
+        let mut hosts = HashMap::new();
+
+        for repo_id in repo_ids {
+            if !self.has_api(config, repo_id).unwrap_or(false) {
+                continue;
+            }
+            let host = repo_id
+                .remote
+                .as_ref()
+                .map_or(String::new(), |remote| remote.host_url.clone());
+            if self.is_known(&host, &repo_id.name) {
+                continue;
+            }
+            let Some((owner, _)) = repo_id.name.split_once('/') else {
+                continue;
+            };
+            let Ok((key, api)) = self.api_handle(ui, config, repo_id).await
+            else {
+                continue;
+            };
+
+            hosts.insert(key.clone(), host);
+            groups
+                .entry((key, owner.to_string()))
+                .or_insert_with(|| OwnerGroup {
+                    api,
+                    names: Vec::new(),
+                })
+                .names
+                .push(repo_id.name.clone());
+        }
+
+        let progress = std::io::stderr().is_terminal();
+        let total = groups.len();
+        let to_list: Vec<_> = groups
+            .iter()
+            .filter(|(_, group)| group.names.len() >= MIN_REPOSITORIES_TO_LIST)
+            .map(|((key, owner), group)| {
+                (key.clone(), owner.clone(), Rc::clone(&group.api))
+            })
+            .collect();
+        let mut listed = stream::iter(to_list)
+            .map(|(key, owner, api)| async move {
+                let result = api.list_owner(&owner).await;
+                (key, owner, result)
+            })
+            .buffer_unordered(CONCURRENT_REQUESTS);
+        let mut done = 0;
+
+        while let Some((key, owner, result)) = listed.next().await {
+            done += 1;
+            if progress {
+                ui.clear_and_print_current_line(format!(
+                    "Listing the repositories of the owners ({done}/{total}): \
+                     {owner}"
+                ));
+            }
+            // The repositories not listed are asked for one by one.
+            if let Ok(repositories) = result {
+                self.keep_listed(
+                    &hosts[&key],
+                    &groups[&(key, owner)],
+                    repositories,
+                );
+            }
+        }
+        drop(listed);
+        if progress {
+            ui.clear_current_line();
+        }
+
+        self.ask_missing(ui, &groups, &hosts).await;
+    }
+
+    /// Ask the forges concurrently for the repositories of the `groups`
+    /// which are not known yet.
+    async fn ask_missing(
+        &mut self,
+        ui: &Ui<'_>,
+        groups: &HashMap<(ApiKey, String), OwnerGroup>,
+        hosts: &HashMap<ApiKey, String>,
+    ) {
+        let progress = std::io::stderr().is_terminal();
+        let missing: Vec<_> = groups
+            .iter()
+            .flat_map(|((key, _), group)| {
+                group
+                    .names
+                    .iter()
+                    .filter(|name| !self.is_known(&hosts[key], name))
+                    .map(|name| {
+                        (
+                            hosts[key].clone(),
+                            name.clone(),
+                            Rc::clone(&group.api),
+                        )
+                    })
+            })
+            .collect();
+        let total = missing.len();
+        let mut asked = stream::iter(missing)
+            .map(|(host, name, api)| async move {
+                let result = api.repository(&name).await;
+                (host, name, result)
+            })
+            .buffer_unordered(CONCURRENT_REQUESTS);
+        let mut done = 0;
+
+        while let Some((host, name, result)) = asked.next().await {
+            done += 1;
+            if progress {
+                ui.clear_and_print_current_line(format!(
+                    "Asking the forges for the other repositories \
+                     ({done}/{total}): {name}"
+                ));
+            }
+            match result {
+                Ok(repository) => self.keep(&host, &name, repository),
+                Err(err) => {
+                    self.failures.insert((host, name), err.to_string());
+                }
+            }
+        }
+        if progress {
+            ui.clear_current_line();
+        }
+    }
+
+    /// Find out if the repository is already obtained, or failed to be.
+    fn is_known(&self, host: &str, name: &str) -> bool {
+        let key = (host.to_string(), name.to_string());
+
+        self.repositories.contains_key(&key) || self.failures.contains_key(&key)
+    }
+
+    /// Keep the `repositories` listed for an owner, for the repositories of
+    /// the `group` they describe. The forges ignore the case of the names:
+    /// the repository is kept under the name it is asked for.
+    fn keep_listed(
+        &mut self,
+        host: &str,
+        group: &OwnerGroup,
+        repositories: Vec<ForgeRepository>,
+    ) {
+        let by_name: HashMap<String, ForgeRepository> = repositories
+            .into_iter()
+            .map(|repository| (repository.full_name.to_lowercase(), repository))
+            .collect();
+
+        for name in &group.names {
+            if let Some(repository) = by_name.get(&name.to_lowercase()) {
+                self.keep(host, name, repository.clone());
+            }
+        }
+    }
+
+    /// Keep the `repository` the forge answers for `name`, and under its
+    /// own name too if it was renamed.
+    fn keep(&mut self, host: &str, name: &str, repository: ForgeRepository) {
+        if repository.full_name != name {
+            self.repositories.insert(
+                (host.to_string(), repository.full_name.clone()),
+                repository.clone(),
+            );
+        }
+        self.repositories
+            .insert((host.to_string(), name.to_string()), repository);
     }
 
     /// Search the repositories of the forge of `host` matching `query`, with
@@ -320,26 +562,33 @@ impl Forges {
             .map_or(String::new(), |remote| remote.host_url.clone());
         let key = (host, repo_id.name.clone());
 
+        if let Some(failure) = self.failures.get(&key) {
+            return Err(format!(
+                "Unable to get {} from its forge: {failure}",
+                repo_id.display(config)
+            )
+            .into());
+        }
+
         if !self.repositories.contains_key(&key) {
-            let repository = self
+            let repository = match self
                 .api(ui, config, repo_id)
                 .await?
                 .repository(&repo_id.name)
                 .await
-                .map_err(|err| {
-                    format!(
+            {
+                Ok(repository) => repository,
+                Err(err) => {
+                    self.failures.insert(key.clone(), err.to_string());
+                    return Err(format!(
                         "Unable to get {} from its forge: {err}",
                         repo_id.display(config)
                     )
-                })?;
+                    .into());
+                }
+            };
             // A renamed repository is then asked for under its new name.
-            if repository.full_name != repo_id.name {
-                self.repositories.insert(
-                    (key.0.clone(), repository.full_name.clone()),
-                    repository.clone(),
-                );
-            }
-            self.repositories.insert(key.clone(), repository);
+            self.keep(&key.0, &repo_id.name, repository);
         }
 
         Ok(self

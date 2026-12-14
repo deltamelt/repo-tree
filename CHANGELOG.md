@@ -128,6 +128,11 @@ None
   whether a repository is archived, to put it in the `archive` tree-space,
   authenticated with the API token of the identity of the repository. Without
   API token, only public repositories can be asked about.
+- **forge**: `rt clean` lists the repositories of each owner at once instead of
+  asking the forge about every repository one by one, and asks concurrently
+  about the ones the listing misses (renamed, transferred or private ones).
+  Requests to the forges time out after 30 seconds, and a repository the forge
+  failed to answer for is no longer asked about twice.
 - **forge**: `rt clean` and `rt insert` follow the repositories renamed or
   transferred on GitHub: the remote URL is updated to the new name, and the
   repository moved to the location of that name.
