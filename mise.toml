@@ -1,6 +1,7 @@
 [tools]
 "aqua:fish-shell/fish-shell" = "4.9.3"
 jj = "0.48.0"
+mdbook = "latest"
 node = "latest"
 prettier = "latest"
 taplo = "latest"

@@ -3,7 +3,7 @@
 //! If `XDG_CONFIG_HOME` is not set, then we will use the value
 //! `${HOME}/.config` in place.
 //!
-//! See repository README for more information.
+//! See the configuration chapter of the documentation, in `docs/`.
 
 mod command;
 #[expect(clippy::module_inception)]

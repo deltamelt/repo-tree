@@ -1,0 +1,9 @@
+[book]
+title = "Repo-tree"
+description = "Documentation of rt, the manager of your local repositories"
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/deltamelt/repo-tree"
+edit-url-template = "https://github.com/deltamelt/repo-tree/edit/main/docs/{path}"
