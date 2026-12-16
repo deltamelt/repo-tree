@@ -29,8 +29,9 @@ pub struct CloneArgs {
     /// URL of the repository to clone, or the query to start the search of
     /// the forge with.
     query: Option<String>,
-    /// Host of the forge to search, among the hosts which forge rt can
-    /// search. Asked for when there are several.
+    /// Host of the forge to search first, among the hosts which forge rt can
+    /// search. By default, the host most repositories of the repo tree are
+    /// cloned from.
     #[arg(long, add = ArgValueCompleter::new(complete_host))]
     host: Option<String>,
     /// Type of version control system to use to clone the repository.
