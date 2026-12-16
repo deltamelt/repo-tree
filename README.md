@@ -91,7 +91,7 @@ list`).
   - [ ] [`subversion`](https://subversion.apache.org/) (``)
 - Local interaction with the current repository, no matter its type:
   - [x] Get the root of the current repository (`rt repo root`).
-  - [x] Generate a prompt (`rt prompt`). _Still some work todo_.
+  - [x] Generate a prompt (`rt repo prompt`). _Still some work todo_.
 - [ ] Manage all submodule as `jj` workspaces. Reduce risk of desynchronization
       from one repository and the copies as submodules.
 - [x] Several workspaces of a repository, Jujutsu workspaces or Git worktrees
@@ -122,7 +122,6 @@ environment variable `XDG_CONFIG_HOME` is set,
 On the following configuration, some fields are colored text (`local.repr` for
 instance). You specify the `text` and the `color` to color the text with.
 You have several option to specify the color to use.
-to color the text with.
 
 - `string`: The valid values being: `"black"` `"red"`, `"green"`, `"yellow"`,
   `"blue"`, `"magenta"`, `"purple"` (equivalent to `"magenta"`), `"cyan"`,
@@ -149,9 +148,9 @@ The configuration for tree categories will always include the following keys:
 
 ```toml
 name = '<NAME>'  # Pretty name for the category.
-dir_name = '<DIR_NAME>'  # Name to use for the directory that stores the
-                         # categorized repositories will. Optional, defaults to
-                         # the value set to 'name'.
+dir_name = '<DIR_NAME>'  # Name of the directory storing the categorized
+                         # repositories. Optional, defaults to the value set
+                         # to 'name'.
 repr = {
   text = '<REPR>', # Host representation used in the prompt. Optional, defaults
                    # to the value set to 'name'.
@@ -165,10 +164,10 @@ In the following configuration examples, when we use `<CATEGORY_KEYS>` you can
 consider that you have the key describe above, this is done to avoid copy paste.
 
 > [!NOTE]
-> You can override these configuration. If you are doing so, note that you will
-> not inherit bits of the default category configuration. For instance if you
-> want to set the `dir_name` and inherit the rest of the values, you will need
-> to specify the `name` and `repr` values.
+> A tree-space configuration only overrides the keys it sets, the other ones
+> keep their default value: `[tree.archive]` with only `dir_name` keeps the
+> default `name` and `repr`. A host configuration replaces the whole default
+> configuration of the host (see [Configuring known hosts](#configuring-known-hosts)).
 
 ### Configuring tree-spaces
 
@@ -181,7 +180,7 @@ For default tree-space for the repositories which have a remote configured.
 <CATEGORY_KEYS>
 ```
 
-The default configuration for the local tree-space is the following:
+The default configuration for the dev tree-space is the following:
 
 ```toml
 [tree.dev]
@@ -267,7 +266,7 @@ The default configuration for the unknown hosts is the following:
 ```toml
 [unknown_host.repr]
 text = ''
-color: 'red'
+color = 'red'
 ```
 
 ### Configuring the prompt output
@@ -434,7 +433,7 @@ using `rt clone`.
 
 ```toml
 [command.clone]
-vcs = '' # 'jujutsu', 'git' or 'jujutsu-git' (default)
+default_vcs = 'jujutsu-git' # 'jujutsu', 'git' or 'jujutsu-git' (default)
 ```
 
 ### Searching the forge to clone
@@ -491,11 +490,6 @@ Configuring repositories to be ignored by the `rt todo` command.
 ignore = [  # List of repositories to ignore.
   'full/repository/id',
 ]
-```
-
-```
-[command.clone]
-default_vcs = 'jujutsu-git'
 ```
 
 ### Configuring identities
@@ -780,7 +774,7 @@ To disable completions, you can set `COMPLETE=` or `COMPLETE=0`
 ### Having a cron to periodically fetch all your repositories
 
 The script [rt_fetch_notify.sh](/scripts/rt_fetch_notify.sh), will call
-`rt fetch` to have all your repositories fetched. Then `rt todo` to indicate
+`rt fetch` to have all your repositories fetched. Then `rt todo list` to indicate
 your repositories state.
 
 Information are showed to the user using desktop notification (`notify-send`).
