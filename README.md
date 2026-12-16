@@ -37,6 +37,14 @@ list`).
       is user required action to be done on some repositories to keep them
       updated (`rt todo`)
 
+## Installation
+
+```sh
+cargo install --locked --git https://github.com/deltamelt/repo-tree
+```
+
+Then set up the repo tree and your shell, as the documentation tells.
+
 ## Documentation
 
 The documentation is in [`docs/`](docs/src/SUMMARY.md). It is an

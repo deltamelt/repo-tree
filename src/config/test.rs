@@ -550,3 +550,36 @@ fn identities_are_checked() {
             .is_some_and(|err| err.to_string().contains("\"default\""))
     );
 }
+
+/// The default configuration of the documentation is the one of rt,
+/// without the root, which has none. With `UPDATE_DOCS` set, rewrite it
+/// instead.
+#[test]
+fn documented_default_config_is_up_to_date() -> Result<(), Box<dyn Error>> {
+    let path =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/docs/src/default-config.toml");
+    let config = load("")?;
+    let mut default = toml::Table::try_from(&config)?;
+    default.remove("root");
+
+    if std::env::var_os("UPDATE_DOCS").is_some() {
+        // Serialized from the configuration, not from the table, to keep the
+        // order of its fields.
+        let content: Vec<_> = toml::to_string_pretty(&config)?
+            .lines()
+            .filter(|line| !line.starts_with("root = "))
+            .skip_while(|line| line.is_empty())
+            .map(|line| format!("{line}\n"))
+            .collect();
+        std::fs::write(path, content.concat())?;
+        return Ok(());
+    }
+    let documented: toml::Table =
+        toml::from_str(&std::fs::read_to_string(path)?)?;
+    assert!(
+        documented == default,
+        "{path} differs from the default configuration, rewrite it with \
+         UPDATE_DOCS=1 cargo test documented_default_config_is_up_to_date"
+    );
+    Ok(())
+}

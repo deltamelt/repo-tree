@@ -5,6 +5,17 @@ will be searched at `${XDG_CONFIG_HOME}/repo-tree/config.toml` if the
 environment variable `XDG_CONFIG_HOME` is set,
 `${HOME}/.config/repo-tree/config.toml` otherwise.
 
+Every setting is optional but the root of the repo tree, which can also be
+given by the `REPO_TREE_DIR` environment variable:
+
+```toml
+root = '/home/user/work' # Absolute path of the repo tree.
+```
+
+This page describes the settings. The
+[default configuration](default-configuration.md) lists all of them with their
+default value.
+
 ## Color configuration
 
 On the following configuration, some fields are colored text (`local.repr` for
@@ -94,6 +105,23 @@ name = 'local'
 repr = { text = '󰋊', color = 'white' }
 ```
 
+### Archive
+
+The tree-space where the repositories archived on their forge are stored.
+
+```toml
+[tree.archive]  # Optional, see default configuration below.
+<CATEGORY_KEYS>
+```
+
+The default configuration for the archive tree-space is the following:
+
+```toml
+[tree.archive]
+name = 'archive'
+repr = { text = '󰀼', color = 'yellow' }
+```
+
 ## Configuring known hosts
 
 In order to know how to organize the repositories, `rt` needs to know how. The
@@ -104,17 +132,30 @@ where all the associated repositories will be stored in.
 ```toml
 [host."<URL>"]
 <CATEGORY_KEYS>
+forge = '<FORGE>'  # Forge of the host: 'GitHub', 'GitLab', 'Forgejo' or
+                   # 'Bitbucket'. Optional, rt cannot ask the forge of the
+                   # host without it.
+oauth_client_id = '<ID>'  # OAuth application to log in with. Optional, see
+                          # Identities.
 ```
+
+`rt` asks the API of GitHub, GitLab and Forgejo forges to search the
+repositories to clone, to know whether a repository is archived or renamed, and
+to archive it. For Bitbucket, the forge only tells which username to give Git
+along with a token. `oauth_client_id` is described in
+[Identities](identities.md#logging-in-to-github).
 
 The default configuration for the hosts is the following:
 
 ```toml
 [host."github.com"]
 name = 'github'
+forge = 'GitHub'
 repr = { text = '', color = 'white' }
 
 [host."gitlab.com"]
 name = 'gitlab'
+forge = 'GitLab'
 repr = { text = '󰮠', color = 166 } # Orange
 
 [host."git.kernel.org"]
@@ -123,10 +164,12 @@ repr = { text = '', color = 'white' }
 
 [host."bitbucket.org"]
 name = 'bitbucket'
+forge = 'Bitbucket'
 repr = { text = '', color = 'blue' }
 
 [host."codeberg.org"]
 name = 'codeberg'
+forge = 'Forgejo'
 repr = { text = '',  color = 'blue' }
 ```
 
@@ -223,4 +266,20 @@ Configuring repositories to be ignored by the `rt todo` command.
 ignore = [  # List of repositories to ignore.
   'full/repository/id',
 ]
+```
+
+## Configuring `rt git status` command
+
+The symbols and colors of `rt git status` are set in `[command.git_status]`,
+see the [default configuration](default-configuration.md).
+
+## Configuring the messages
+
+The prefixes of the hints, warnings and errors `rt` prints.
+
+```toml
+[ui]
+hint = { text = 'Hint', color = 'cyan' }
+warning = { text = 'Warning', color = 166 }
+error = { text = 'Error', color = 'red' }
 ```

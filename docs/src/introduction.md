@@ -40,3 +40,5 @@ list`).
 > - Nerdfont modified fonts
 > - jujutsu as main vcs. My repositories are usually jj colocated with Git.
 >   But I'll favored interaction through jj by default.
+
+To start, see [Installation](installation.md).
