@@ -47,9 +47,10 @@ Then set up the repo tree and your shell, as the documentation tells.
 
 ## Documentation
 
-The documentation is in [`docs/`](docs/src/SUMMARY.md). It is an
-[mdBook](https://rust-lang.github.io/mdBook/): run `mdbook serve docs` to read
-it in your browser.
+The documentation is at <https://deltamelt.github.io/repo-tree/>, published from
+[`docs/`](docs/src/SUMMARY.md). It is an
+[mdBook](https://rust-lang.github.io/mdBook/): run `mise run docs` to read your
+local version in your browser, rebuilt as you edit it.
 
 ## Development
 

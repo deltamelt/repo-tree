@@ -11,6 +11,10 @@ uv = "latest"
 idiomatic_version_file_enable_tools = ["python"]
 python.uv_venv_auto = "create|source"
 
+[tasks.docs]
+description = "Serve the documentation, rebuilt on changes"
+run = "mdbook serve docs --open"
+
 [tasks.setup-jj-fix]
 description = "Configure jj fix with the formatters checked by CI"
 run = """

@@ -561,6 +561,19 @@ jobs:
       - name: Check TOML syntax and schemas
         run: taplo check
 
+  check-docs:
+    name: mdbook
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: mdbook
+      - name: Build the documentation
+        run: mdbook build docs
+
   merge-checks:
     name: Merge checks
     if: always()
@@ -573,6 +586,7 @@ jobs:
       - check-prettier
       - check-zizmor
       - check-taplo
+      - check-docs
     runs-on: ubuntu-latest
     steps:
       - name: Block merge if required checks fail
