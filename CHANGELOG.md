@@ -164,6 +164,11 @@ None
 
 ### Fixed bugs
 
+- **cli**: The help of `rt todo list` describes the command, instead of the
+  one of `rt git status`, the help of `rt insert` tells that it moves the
+  repository instead of cloning it, and the help of `rt clone --host` tells
+  that the search starts on the host most repositories come from, instead of
+  asking.
 - **utils**: In zsh, `repo-clone` fails when `rt clone` fails, instead of
   succeeding without moving, and no longer runs `rt clone` again to print its
   error.

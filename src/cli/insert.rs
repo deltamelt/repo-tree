@@ -17,7 +17,8 @@ use crate::tree_space::TreeSpace;
 use crate::ui::Ui;
 use crate::ui_error;
 
-/// Clone a repository within the repo tree.
+/// Move a repository existing outside the repo tree where it belongs
+/// within it.
 #[derive(Args)]
 pub struct InsertArgs {
     /// Path to the repository to insert.
