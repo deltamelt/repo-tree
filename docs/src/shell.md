@@ -19,6 +19,9 @@ The completion will also generate some shell utils with their autocompletion:
   the current repository. If you are in a submodule, and already at the root
   it will jump to the root of the repository containing the submodule.
 - `repo-clone`: Clone a repository then `cd` to its root
+- `gs`: Run `rt git status`.
+- `todo`: Run `rt todo`, and for `todo next` and `todo prev`, `cd` to the
+  repository it prints.
 - `gh`: Run the [GitHub CLI](https://cli.github.com/) through `rt gh`, with the
   API token of the identity of the repository. `command gh` runs it directly.
 
@@ -61,15 +64,3 @@ Remove-Item Env:\COMPLETE
 ```
 
 To disable completions, you can set `COMPLETE=` or `COMPLETE=0`
-
-## Having a cron to periodically fetch all your repositories
-
-The script [rt_fetch_notify.sh](https://github.com/deltamelt/repo-tree/blob/main/scripts/rt_fetch_notify.sh), will call
-`rt fetch` to have all your repositories fetched. Then `rt todo list` to indicate
-your repositories state.
-
-Information are showed to the user using desktop notification (`notify-send`).
-
-Install the script where you want (for instance
-`~/.local/tools/rt_fetch_notify.sh`) make it executable, then use `crontab -e`
-to have the script executed once in a while.

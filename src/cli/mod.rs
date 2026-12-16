@@ -246,4 +246,31 @@ mod tests {
             "{help}"
         );
     }
+
+    /// The command reference of the documentation is the help of the
+    /// commands. With `UPDATE_DOCS` set, rewrite it instead.
+    #[test]
+    fn command_reference_is_up_to_date() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/src/commands.md");
+        let options = clap_markdown::MarkdownOptions::new()
+            .title("Commands".to_string())
+            .show_footer(false);
+        let reference = clap_markdown::help_markdown_command_custom(
+            &Args::command().name("rt").bin_name("rt"),
+            &options,
+        );
+
+        if std::env::var_os("UPDATE_DOCS").is_some() {
+            std::fs::write(path, &reference)
+                .expect("the documentation directory should be writable");
+            return;
+        }
+        let documented = std::fs::read_to_string(path)
+            .expect("the command reference should be in the documentation");
+        assert!(
+            documented == reference,
+            "{path} differs from the help of the commands, rewrite it with \
+             UPDATE_DOCS=1 cargo test command_reference_is_up_to_date"
+        );
+    }
 }

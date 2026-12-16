@@ -8,10 +8,13 @@ The prompt has the following fields:
 
 - `vcs` representation: Which version control system, is available for the
   current repository.
+- Tree-space representation. Representation of the tree-space of the
+  repository, corresponding to the configuration `tree.<TREE_SPACE>.repr`,
+  when the repository is within the repo tree.
 - Repository remote representation. Representation for the remote host of the
   repository. Corresponding to the configuration `host.'<URL>'.repr` of the
   remote host `URL` associated to the repository.
-- Full repository ID / name.
+- Full repository ID / name, colored with `id`.
 - If the repository is a Git repository:
   - Ongoing Git operations, if any. Display when you are in a middle of an
     operation such as `rebase`, `am`, `cherry-pick`, `bisect`, `merge` or
@@ -25,8 +28,10 @@ The prompt has the following fields:
       diverged? Has the upstream branch been deleted? Otherwise show a
       representation telling you that you are detached from any branch, or that
       there is no upstream set yet.
-    - stage / unstaged status.
-  - Status of the repository's submodules.
+    - stage / unstaged status: the kinds of changes (`status`), colored
+      `staged` or `unstaged`.
+  - Status of the repository's submodules (`submodule_status`): their checkout
+    differs from the commit recorded, they have changes, or untracked files.
   - Status of the repository's stash. Show a flag if you have pending stashes.
 - If the repository is a Jujutsu repository:
   - List of bookmarks, from the following categories. Each bookmark will be
@@ -49,7 +54,9 @@ The prompt has the following fields:
     differently.
   - List of `deleted` tags, pending to be pushed or forgotten, as for the
     bookmarks.
-  - Show if there is any commits with conflicts to resolve.
+  - Show if the current commit has conflicts to resolve (`wc_conflict`), or
+    else if any other commit has (`conflict`).
+- The name of the workspace (`name@`), colored with `workspace`.
 
 Each of this fields are display in the order as listed above, if there is
 nothing to show for a field, nothing is shown. We limit the output length for
@@ -59,51 +66,76 @@ information potentially displayed.
 The prompt output starts with a `prefix`, and each fields are separated from
 the previous one by a `separator`.
 
+The bookmarks and tags are colored according to whether they are `local`
+only, `tracked` (tracking a remote one), or `untracked` (a remote one only,
+`name@remote`).
+
 Here are the following configurations available and their default value.
 
 ```toml
 [prompt]
+id = 'green'
+workspace = 'bright green'
 prefix = { text = '┣━┫', color = 'cyan' }
 separator = { text = '|', color = 'cyan' }
 
-# Configure representation for the different version control systems supported.
-[prompt.vcs]
-git = { text = "󰊢" , color = 166 }
-jj = { text = "" , color = "blue" }
+[prompt.vcs]  # Representation of the version control systems.
+git = { text = '󰊢', color = 166 }
+jj = { text = '', color = 'blue' }
 
-# Configure Git prompt output.
-[prompt.git]
-ongoing_operations = { prefix = "⛏", separator = "🞍", color = "red" }
-branches = { prefix = "󰫍", separator = "🞍", color = "blue" }
-tags = { prefix = "", separator = "🞍", color = "yellow" }
-upstream = {
-  gone = "",
-  up_to_date = "",
-  ahead = "",
-  behind = "",
-  diverged = "",
-  local = "",
-  detached = "",
-  color = 208
-}
-stash = { text = "", color = "white" }
+[prompt.git]  # Git prompt.
+staged = 'green'
+unstaged = 'red'
+ongoing_operations = { prefix = '⛏', separator = '🞍', color = 'red' }
+branches = { prefix = '󰫍', separator = '🞍', color = 'blue' }
+tags = { prefix = '', separator = '🞍', color = 'yellow' }
+stash = { text = '', color = 'white' }
 
-# Configure Jujutsu prompt output.
+[prompt.git.upstream]
+gone = ''
+up_to_date = ''
+ahead = ''
+behind = ''
+diverged = ''
+local = ''
+detached = ''
+color = 208
+
+[prompt.git.status]  # Changes of the working copy.
+added = ''
+modified = ''
+file_type_changed = ''
+copied = ''
+renamed = ''
+deleted = ''
+untracked = ''
+conflicted = ''
+
+[prompt.git.submodule_status]
+color = 'red'
+commit_changed = ''
+tracked_changed = ''
+has_untracked = ''
+
+[prompt.jj]  # Jujutsu prompt.
+wc_conflict = { text = '󰝧', color = 'bright red' }
+conflict = { text = '󰝧', color = 'red' }
+
 [prompt.jj.bookmark]
-parent = { prefix = "󰫍", separator = "🞍", color = "yellow" }
-current = { prefix = "󰫍", separator = "🞍", color = "bright blue" }
-descendants = { prefix = "󰫎", separator = "🞍", color = "bright blue" }
-deleted = { prefix = "󰠙", separator = "🞍", color = 166 }
+local = 'bright green'
+tracked = 'bright magenta'
+untracked = { name = 'magenta', remote = 125 }
+parent = { prefix = '󰫍', separator = '🞍', color = 'yellow' }
+current = { prefix = '󰫍', separator = '🞍', color = 'bright blue' }
+descendants = { prefix = '󰫎', separator = '🞍', color = 'bright blue' }
+deleted = { prefix = '󰠙', separator = '🞍', color = 166 }
 
 [prompt.jj.tag]
-local = "bright yellow"
-tracked = "yellow"
-untracked = { name = "yellow", remote = 94 }
-parent = { prefix = "", separator = "🞍", color = "yellow" }
-current = { prefix = "", separator = "🞍", color = "bright blue" }
-descendants = { prefix = "", separator = "🞍", color = "bright blue" }
-deleted = { prefix = "󱈠", separator = "🞍", color = 166 }
-
-[prompt.jj]
-conflict = { text = "󰝧", color = "bright red" }
+local = 'bright yellow'
+tracked = 'yellow'
+untracked = { name = 'yellow', remote = 94 }
+parent = { prefix = '', separator = '🞍', color = 'yellow' }
+current = { prefix = '', separator = '🞍', color = 'bright blue' }
+descendants = { prefix = '', separator = '🞍', color = 'bright blue' }
+deleted = { prefix = '󱈠', separator = '🞍', color = 166 }
 ```

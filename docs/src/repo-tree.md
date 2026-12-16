@@ -66,3 +66,37 @@ Raw example of output of `rt tree`
 
 On a terminal, `rt tree` shows the tree through your pager (`$PAGER`, `less`
 by default), unless `--no-pager` is given.
+
+## Bringing a repository in
+
+`rt clone` clones a repository where it belongs, see
+[Cloning repositories](cloning.md). `rt insert <PATH>` moves a repository
+existing outside the repo tree where it belongs within it, and follows its
+rename if its forge renamed it. Both ask the forge whether the repository is
+archived, to put it in the `archive` tree-space. When `rt` cannot tell, on a
+host whose forge it cannot ask for instance, `--force-tree dev` or
+`--force-tree archive` chooses the tree-space.
+
+## Cleaning the repo tree
+
+`rt clean` moves the repositories of the repo tree which are not where they
+belong, with their workspaces, then removes the directories left empty. A
+repository is not where it belongs when its remote changed, when its forge
+renamed it, archived it or unarchived it, or when the configuration of its host
+or of its tree-space changed. Run `rt clean --dry-run` to only print the moves.
+
+## Removing a repository
+
+`rt rm [REPO_ID]` deletes a repository, with all its workspaces, after
+confirmation (`--force` removes it without asking). `rt` warns first when the
+repository has commits which are not pushed.
+
+## The repositories cache
+
+`rt` keeps the list of the repositories of the repo tree in a cache,
+`$XDG_CACHE_HOME/repo-tree/repo-tree.toml` (`~/.cache/repo-tree/repo-tree.toml`
+by default), not to search the repo tree on every command. It searches the
+repo tree again when a repository of the cache changed, and after the commands
+changing the repo tree. A repository created in the repo tree by other means,
+with `git clone` for instance, is only found once the cache is refreshed:
+`rt refresh-cache`, or `-R/--refresh-cache` on any command.
