@@ -13,6 +13,6 @@ package = false
 check-filenames = true
 check-hidden = true
 # Codespell does not respect .gitignore. Do it for him here.
-skip = "./target,./.jj,*.lock,./.git,./.venv,./.direnv,**/*.svg,**/package-lock.json,node_modules,.astro"
+skip = "./target,./docs/book,./.jj,*.lock,./.git,./.venv,./.direnv,**/*.svg,**/package-lock.json,node_modules,.astro"
 ignore-words-list = "crate,ser,ratatui"
 builtin = "clear,rare,en-GB_to_en-US"
