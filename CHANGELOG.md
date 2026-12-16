@@ -61,7 +61,8 @@ None
 ### New features
 
 - **doc**: The documentation moves from the README to a book in `docs/`, with
-  one page per topic, built with [mdBook](https://rust-lang.github.io/mdBook/).
+  one page per topic, built with [mdBook](https://rust-lang.github.io/mdBook/)
+  and published at <https://deltamelt.github.io/repo-tree/>.
 - We are no more depending on the `jj-lib` crate. All `jj` interaction are done
   by calling the CLI.
 - **jj prompt**: Display the list of locally deleted bookmarks pending to be either
