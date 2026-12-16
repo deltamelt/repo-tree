@@ -9,7 +9,8 @@ use crate::error::NotImplementedError;
 use crate::repo_tree::RepoTree;
 use crate::ui::Ui;
 
-/// Custom git status. Concise, with all the data and without help text.
+/// List the repositories where you have something to do to keep them
+/// up-to-date, and what.
 #[derive(Args)]
 pub struct ListArgs {
     /// Filter the repositories to list by their host. For example, "github" or
