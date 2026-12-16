@@ -2,3 +2,4 @@
 /enum_docs_derive/target
 *.pending-snap
 node_modules/
+/docs/book
