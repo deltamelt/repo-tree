@@ -16,7 +16,8 @@ or, from a clone of the repository, with
 with Jujutsu repositories, the default when cloning. The other programs are
 optional:
 
-- [`gh`](https://cli.github.com/) for `rt gh` and the `gh` shell util.
+- [`gh`](https://cli.github.com/) for `rt gh`, `rt pr create` and the `gh` shell
+  util.
 - [`fzf`](https://github.com/junegunn/fzf) to select a repository with `rcd`
   without arguments.
 - A [Nerd Font](https://www.nerdfonts.com/) in your terminal, for the symbols

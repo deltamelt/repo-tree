@@ -132,6 +132,12 @@ asks for them, and say what they will do first:
 - `rt fetch`: fetches every repository of the tree (network, slow).
 - `rt identity apply`, `rt identity setup-git`, `rt identity login`: change
   the configuration of repositories or of Git, or open a browser.
+- `rt pr create`: creates a pull request, seen by others. In a Jujutsu
+  repository, use it instead of `gh pr create`, which does not find the current
+  branch. Give `--title` and `--body`, as `gh` asks for them otherwise, and start
+  with `--dry-run`. It fails when the bookmarks are not pushed: let the user
+  push them. Do not give `--yes` without telling the user, as it dissolves and
+  creates again a GitHub stack whose branches changed order.
 - `rt refresh-cache` (or `-R` on any command) is harmless: use it if `rt`
   does not see a repository that exists.
 

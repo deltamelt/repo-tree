@@ -11,6 +11,7 @@
 - [Workspaces](workspaces.md)
 - [Keeping repositories up to date](up-to-date.md)
 - [Archiving a repository](archiving.md)
+- [Pull requests](pull-requests.md)
 - [Identities](identities.md)
 - [Shell completion and utils](shell.md)
 - [Agent skill](agent-skill.md)

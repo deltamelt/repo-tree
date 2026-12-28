@@ -164,6 +164,9 @@ None
   `host.'<host>'.oauth_client_id` on a self-managed instance.
 - **clone**: Without `--host`, the search starts on the host most
   repositories of the repo tree come from.
+- **pr**: `rt pr create` creates the GitHub pull request of a bookmark of a
+  Jujutsu repository, with the API token of its identity. The pull requests of
+  the bookmarks between `trunk()` and this one are grouped in a GitHub stack.
 
 ### Fixed bugs
 

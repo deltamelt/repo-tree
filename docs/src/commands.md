@@ -30,6 +30,8 @@ This document contains the help content for the `rt` command-line program.
 * [`rt git`↴](#rt-git)
 * [`rt git status`↴](#rt-git-status)
 * [`rt gh`↴](#rt-gh)
+* [`rt pr`↴](#rt-pr)
+* [`rt pr create`↴](#rt-pr-create)
 * [`rt identity`↴](#rt-identity)
 * [`rt identity show`↴](#rt-identity-show)
 * [`rt identity apply`↴](#rt-identity-apply)
@@ -61,6 +63,7 @@ Repo-tree - Local Repository manager
 * `workspace` — Manage the workspaces of a repository: the directories, next to its main workspace, where other versions of it are checked out
 * `git` — Actions for git repositories
 * `gh` — Run `gh` with the API token of the identity of the repository it works on: the one given with `-R/--repo`, or the repository of the current directory, or the default identity for github.com. Without any identity configured, `gh` runs as it is
+* `pr` — Manage the GitHub pull requests of a Jujutsu repository
 * `identity` — Manage the identities used in the repositories
 * `rm` — Remove a repository from the repo tree
 * `refresh-cache` — Refresh the repositories cache
@@ -525,6 +528,63 @@ The arguments are not parsed by rt, so global rt options cannot be given.
 ###### **Arguments:**
 
 * `<ARGS>` — Arguments given to `gh` as they are
+
+
+
+## `rt pr`
+
+Manage the GitHub pull requests of a Jujutsu repository
+
+**Usage:** `rt pr <COMMAND>`
+
+###### **Subcommands:**
+
+* `create` — Create the GitHub pull request of a bookmark of a Jujutsu repository
+
+
+
+## `rt pr create`
+
+Create the GitHub pull request of a bookmark of a Jujutsu repository.
+
+When there are other bookmarks between `trunk()` and the bookmark, the pull requests are stacked: each one is based on the previous one and they are grouped in a GitHub stack. Only the pull request of the head is created, the lower ones must exist already.
+
+The bookmarks must be pushed, rt never pushes them. `gh` creates the pull request, with the API token of the identity of the repository.
+
+**Usage:** `rt pr create [OPTIONS] [HEAD_REVSET] [-- <PASSTHROUGH>...]`
+
+###### **Arguments:**
+
+* `<HEAD_REVSET>` — Revset of the head of the stack, by default the closest bookmark. The revset aliases of your configuration are not available
+
+  Default value: `heads(::@ & bookmarks())`
+* `<PASSTHROUGH>` — Other arguments for `gh pr create`
+
+###### **Options:**
+
+* `--repo <REPO>` — GitHub repository, as `[HOST/]OWNER/REPO`, by default the one of the remote of `trunk()`
+* `--base <BASE>` — Base branch of the bottom pull request, by default the one of `trunk()`
+* `--open` — Mark the pull requests of the stack as ready for review
+* `--no-fetch` — Do not fetch before checking that the bookmarks are pushed
+* `--yes` — Do not ask anything: rewrite the stack if needed, and do not look for the input of a previous failure
+* `--dry-run` — Print the commands changing something on GitHub without running them
+* `-t`, `--title <TITLE>` — Title of the pull request
+* `-b`, `--body <BODY>` — Body of the pull request
+* `-F`, `--body-file <BODY_FILE>` — File to read the body from
+* `-m`, `--milestone <MILESTONE>` — Milestone to add the pull request to
+* `-T`, `--template <TEMPLATE>` — Template to start the body from
+* `--recover <RECOVER>` — File of the input of a previous failure to recover
+* `-r`, `--reviewer <REVIEWER>` — Reviewer to request, can be repeated
+* `-a`, `--assignee <ASSIGNEE>` — Person to assign, can be repeated
+* `-l`, `--label <LABEL>` — Label to add, can be repeated
+* `-p`, `--project <PROJECT>` — Project to add the pull request to, can be repeated
+* `-d`, `--draft` — Create a draft
+* `-f`, `--fill` — Use the commits for the title and the body
+* `--fill-first` — Use the first commit for the title and the body
+* `--fill-verbose` — Use the messages of the commits for the body
+* `-e`, `--editor` — Write the title and the body in the editor
+* `-w`, `--web` — Create the pull request in the browser
+* `--no-maintainer-edit` — Do not let the maintainers push to the branch
 
 
 

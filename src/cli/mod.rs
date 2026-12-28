@@ -23,6 +23,7 @@ mod git;
 mod identity;
 mod insert;
 mod list;
+mod pr;
 mod refresh_cache;
 mod repo;
 mod resolve;
@@ -101,6 +102,7 @@ enum Action {
     Workspace(workspace::WorkspaceArgs),
     Git(git::GitArgs),
     Gh(gh::GhArgs),
+    Pr(pr::PrArgs),
     Identity(identity::IdentityArgs),
     Rm(rm::RmArgs),
     RefreshCache(refresh_cache::RefreshCacheArgs),
@@ -216,6 +218,7 @@ pub async fn run() -> i32 {
         Action::Workspace(args) => workspace::run(&ui, &config, args),
         Action::Git(args) => git::run(&mut ui, &config, args).await,
         Action::Gh(args) => gh::run(&ui, &config, &args.args).await,
+        Action::Pr(args) => pr::run(&ui, &config, args).await,
         Action::Identity(args) => identity::run(&mut ui, &config, args).await,
         Action::Clone(args) => clone::run(&mut ui, &config, args).await,
         Action::Rm(args) => rm::run(&ui, &config, args),

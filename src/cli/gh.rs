@@ -71,7 +71,7 @@ fn repo_id(host: &str, name: &str) -> RepoId {
 
 /// Get the repository identifier of a `-R/--repo` value: `OWNER/REPO`,
 /// `HOST/OWNER/REPO` or a URL.
-fn repo_id_from_option(value: &str, default_host: &str) -> Option<RepoId> {
+pub fn repo_id_from_option(value: &str, default_host: &str) -> Option<RepoId> {
     if value.contains("://") || value.contains('@') {
         return RepoId::from_remote_url(value).ok();
     }

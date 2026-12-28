@@ -32,6 +32,8 @@ list`).
       from one repository and the copies as submodules.
 - [x] Several workspaces of a repository, Jujutsu workspaces or Git worktrees
       (`rt workspace`).
+- [x] Create the GitHub pull requests, stacked or not, of a Jujutsu repository
+      (`rt pr create`).
 - [x] Fetch all your repositories (`rt fetch`)
 - [x] Get a status of your repositories. The main idea is to find out if there
       is user required action to be done on some repositories to keep them
