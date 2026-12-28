@@ -107,6 +107,44 @@ fn target(ui: &Ui<'_>, config: &Config, args: &[OsString]) -> RepoId {
     repo_id(&default_host, "")
 }
 
+/// Get the environment variables giving `gh` the API token of the identity
+/// of the repository, and the host it is for. Without any identity configured
+/// there are none, so that `gh` uses its own accounts.
+pub async fn auth_env(
+    ui: &Ui<'_>,
+    config: &Config,
+    repo_id: &RepoId,
+) -> Result<Vec<(&'static str, String)>, Box<dyn Error>> {
+    let Some(identity) = config.identities.resolve(repo_id) else {
+        return Ok(Vec::new());
+    };
+    let host = &repo_id
+        .remote
+        .as_ref()
+        .ok_or_else(|| {
+            format!("{} has no remote, it is on no host", repo_id.name)
+        })?
+        .host_url;
+    let mut secrets = Secrets::load(ui)?;
+    let token = secrets.api_token(&identity, host).await?.ok_or_else(|| {
+        format!(
+            "The identity of {} ({}) has no API token for {host}. Run \
+             `command gh` to use the accounts of gh instead",
+            repo_id.display(config),
+            identity.sources.join(", ")
+        )
+    })?;
+
+    Ok(if host == GITHUB_HOST {
+        vec![("GH_TOKEN", token.to_string())]
+    } else {
+        vec![
+            ("GH_HOST", host.clone()),
+            ("GH_ENTERPRISE_TOKEN", token.to_string()),
+        ]
+    })
+}
+
 /// Replace the process with `gh`, authenticated with the API token of the
 /// identity of the repository. Without any identity configured, `gh` runs
 /// as it is. Only returns on error.
@@ -118,36 +156,9 @@ async fn exec_gh(
     let mut command = Command::new(which("gh")?);
     command.args(args);
 
-    if config.identities.is_empty() {
-        return Err(Box::new(command.exec()));
-    }
-
-    let repo_id = target(ui, config, args);
-    let host = &repo_id
-        .remote
-        .as_ref()
-        .expect("target() always gives a repository with a remote")
-        .host_url;
-    let identity = config
-        .identities
-        .resolve(&repo_id)
-        .expect("identities are configured, so there is a default one");
-    let mut secrets = Secrets::load(ui)?;
-    let token = secrets.api_token(&identity, host).await?.ok_or_else(|| {
-        format!(
-            "The identity of {} ({}) has no API token for {host}. Run \
-             `command gh` to use the accounts of gh instead",
-            repo_id.display(config),
-            identity.sources.join(", ")
-        )
-    })?;
-
-    if host == GITHUB_HOST {
-        command.env("GH_TOKEN", token);
-    } else {
-        command
-            .env("GH_HOST", host)
-            .env("GH_ENTERPRISE_TOKEN", token);
+    if !config.identities.is_empty() {
+        let repo_id = target(ui, config, args);
+        command.envs(auth_env(ui, config, &repo_id).await?);
     }
 
     Err(Box::new(command.exec()))
