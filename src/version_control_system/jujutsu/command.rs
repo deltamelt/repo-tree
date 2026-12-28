@@ -56,6 +56,18 @@ impl JujutsuCommand {
         })
     }
 
+    /// Create a new Jujutsu command to run in a specific repository as
+    /// [`Self::repo`], without the user configuration: a revset then means
+    /// the same whatever aliases the user has. The configuration of the
+    /// repository, such as its `trunk()`, still applies.
+    pub fn repo_without_user_config<P: AsRef<Path>>(
+        repository: P,
+    ) -> Result<Self, which::Error> {
+        let mut ret = Self::repo(repository)?;
+        ret.command.env("JJ_CONFIG", "/dev/null");
+        Ok(ret)
+    }
+
     /// Instantiate a new jj command.
     fn new_command() -> Result<Command, which::Error> {
         which("jj").map(Command::new)

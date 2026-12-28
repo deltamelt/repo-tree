@@ -6,6 +6,8 @@ mod git;
 mod prompt;
 mod repo_state;
 mod revset;
+#[expect(dead_code, reason = "used by the creation of pull requests")]
+pub mod stack;
 mod tag;
 mod workspace;
 mod workspace_store;
